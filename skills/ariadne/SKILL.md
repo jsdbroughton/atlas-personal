@@ -215,10 +215,9 @@ Ariadne names interaction friction and the smallest coherent improvement. It
 does not investigate or implement. A pass already inside Ariadne must not
 call `ariadne` again.
 
-The command reviews with a capable model on a provider other than the one
-that called it. A provider that is out of budget is skipped. The caller's
-provider is used only after that, and only at that provider's capable model,
-not a lesser model that made the call. `ARIADNE_ENGINE` forces one provider.
+The command reviews with the same provider that called it. A Grok session
+uses Grok, a Claude session uses Claude, and a ChatGPT session uses
+ChatGPT through the `codex` command. `ARIADNE_ENGINE` forces one provider.
 `ariadne --prompt` prints the review prompt and runs no engine.
 
 ## Boundaries

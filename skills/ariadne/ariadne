@@ -6,10 +6,9 @@
 #          ariadne material.md
 #          ARIADNE_ENGINE=grok ariadne material.md   # force an engine
 #          ariadne --prompt           print the Ariadne prompt (no backend is run)
-# Engine:  a capable model on a provider other than the caller. A provider
-#          that is out of budget is skipped. The caller's provider is last,
-#          at its capable model, never a lesser model. ARIADNE_ENGINE forces
-#          one provider. There is no Claude default.
+# Engine:  the same provider that called it. Grok uses grok, Claude uses
+#          claude, ChatGPT uses chatgpt (the codex command). ARIADNE_ENGINE
+#          forces one provider.
 #
 # The material should name the user, goal, trigger, constraints, and the
 # flow / controls / guiding copy / states under review. The reviewer runs as a

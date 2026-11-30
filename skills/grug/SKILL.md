@@ -46,8 +46,7 @@ Stay out when there is no concrete code yet: greenfield design,
 architecture-only discussion, or a throwaway spike. The moment the work
 anchors to code that will change, send it.
 
-The command reviews with a capable model on a provider other than the one
-that called it. A provider that is out of budget is skipped. The caller's
-provider is used only after that, and only at that provider's capable model,
-not a lesser model that made the call. `GRUG_ENGINE` forces one provider.
+The command reviews with the same provider that called it. A Grok session
+uses Grok, a Claude session uses Claude, and a ChatGPT session uses
+ChatGPT through the `codex` command. `GRUG_ENGINE` forces one provider.
 `grug --prompt` prints the review prompt and runs no engine.

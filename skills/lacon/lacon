@@ -6,9 +6,9 @@
 #          LACON_ENGINE=grok lacon material.md
 #          lacon --prompt
 #
-# Engine:  a capable model on a provider other than the caller. A provider
-#          that is out of budget is skipped. The caller's provider is last,
-#          at its capable model. LACON_ENGINE forces one provider.
+# Engine:  the same provider that called it. Grok uses grok, Claude uses
+#          claude, ChatGPT uses chatgpt (the codex command). LACON_ENGINE
+#          forces one provider.
 set -euo pipefail
 
 read -r -d '' PROMPT <<'EOF' || true

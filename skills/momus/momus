@@ -7,10 +7,9 @@
 #          MOMUS_ENGINE=grok momus material.md   # force an engine
 #          momus --prompt           print the Momus prompt (no backend is run)
 #
-# Engine:  a capable model on a provider other than the caller. A provider
-#          that is out of budget is skipped. The caller's provider is last,
-#          at its capable model, never a lesser model. MOMUS_ENGINE forces
-#          one provider. There is no Claude default.
+# Engine:  the same provider that called it. Grok uses grok, Claude uses
+#          claude, ChatGPT uses chatgpt (the codex command). MOMUS_ENGINE
+#          forces one provider.
 #
 # The material should contain the original objective, relevant constraints,
 # and the proposed plan or conclusion. The reviewer runs as a fresh headless
