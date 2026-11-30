@@ -40,8 +40,7 @@ Lacon does not investigate, rewrite the draft, or drop a fact the reader
 needs. A file, a diff, or a draft they asked for stays whole. Cut the chat
 around it. Correctness is Momus. The outcome is Ariadne. The code is Grug.
 
-The command reviews with a capable model on a provider other than the one
-that called it. A provider that is out of budget is skipped. The caller's
-provider is used only after that, and only at that provider's capable model.
-`LACON_ENGINE` forces one provider. `lacon --prompt` prints the review
-prompt and runs no engine.
+The command reviews with the same provider that called it. A Grok session
+uses Grok, a Claude session uses Claude, and a ChatGPT session uses
+ChatGPT through the `codex` command. `LACON_ENGINE` forces one provider.
+`lacon --prompt` prints the review prompt and runs no engine.

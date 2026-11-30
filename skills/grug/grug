@@ -6,10 +6,9 @@
 #          GRUG_ENGINE=grok grug material.md   # force an engine
 #          grug --prompt          print the Grug prompt (no backend is run)
 #
-# Engine:  a capable model on a provider other than the caller. A provider
-#          that is out of budget is skipped. The caller's provider is last,
-#          at its capable model, never a lesser model. GRUG_ENGINE forces
-#          one provider. There is no Claude default.
+# Engine:  the same provider that called it. Grok uses grok, Claude uses
+#          claude, ChatGPT uses chatgpt (the codex command). GRUG_ENGINE
+#          forces one provider.
 #
 # The material should name the task, the constraints, and the proposed
 # change (files, behaviour, and what it refuses to touch). The reviewer runs

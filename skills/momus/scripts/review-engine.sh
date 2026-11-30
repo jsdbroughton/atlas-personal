@@ -5,18 +5,19 @@
 # grug source ../momus/scripts/review-engine.sh, which is the same relative
 # path in this repo and under a repo's .agents/skills/.
 #
-# Picks a capable model on a provider other than the one that called it.
-# A provider that is out of usage budget is skipped. The caller's provider
-# is last, and then only at that provider's capable model — never a lesser
-# model that happened to make the call. There is no Claude default.
+# Uses the same provider that called it, at that provider's capable model.
+# A Grok session uses Grok. A Claude session uses Claude. A ChatGPT session
+# uses ChatGPT, which is the `codex` command. It does not switch provider.
+# An engine override forces one provider.
 #
 # Capable models (one home for these ids):
-#   grok    grok-4.7       `grok models` default
-#   claude  opus           ~/.claude/settings.json model alias
-#   codex   gpt-5.6-sol    ~/.codex/config.toml model
+#   grok     grok-4.7       `grok models` default
+#   claude   opus           ~/.claude/settings.json model alias
+#   codex    gpt-5.6-sol    ~/.codex/config.toml model
 #
-# REVIEW_DRY=1 prints the caller and the try order and does not run a model.
-# CRITIC_ENGINE / ARIADNE_ENGINE forces one provider and skips rotation.
+# REVIEW_DRY=1 prints the caller and the provider and does not run a model.
+# MOMUS_ENGINE / GRUG_ENGINE / ARIADNE_ENGINE / LACON_ENGINE forces one
+# provider. `chatgpt` is the same provider as `codex`.
 
 review_capable_model() {
   case "$1" in
@@ -38,6 +39,7 @@ agents = {
     "grok": "grok",
     "claude": "claude",
     "codex": "codex",
+    "chatgpt": "codex",
     "cursor-agent": "cursor",
 }
 
@@ -105,10 +107,18 @@ print(f"{engine} {model}".rstrip())
 PY
 }
 
-# Provider family of a model id, so a cursor call on sonnet still counts as
-# claude and is not reviewed by claude first.
+# Provider family of a model id. A cursor session on sonnet is Claude, and
+# one on a gpt model is ChatGPT.
 review_lower() {
   printf '%s' "$1" | tr '[:upper:]' '[:lower:]'
+}
+
+review_normalize_engine() {
+  case "$(review_lower "$1")" in
+    chatgpt|codex) printf '%s\n' codex ;;
+    grok|claude) printf '%s\n' "$(review_lower "$1")" ;;
+    *) printf '%s\n' "$1" ;;
+  esac
 }
 
 review_family() {
@@ -117,29 +127,20 @@ review_family() {
   case "$id" in
     grok*) printf '%s\n' grok ;;
     claude*|opus*|sonnet*|haiku*|fable*) printf '%s\n' claude ;;
-    gpt*|codex*|o3*|o4*) printf '%s\n' codex ;;
+    gpt*|chatgpt*|codex*|o3*|o4*) printf '%s\n' codex ;;
     *) printf '%s\n' "" ;;
   esac
 }
 
-# Lines of "engine model", caller's provider last.
+# One line, "engine model": the caller's own provider.
 review_candidates() {
   local caller_engine="$1" caller_model="$2"
-  local family
+  local family model
   family="$(review_family "$caller_model")"
   [[ -n "$family" ]] || family="$caller_engine"
-  local engine model line
-  local caller_line=""
-  for engine in grok claude codex; do
-    model="$(review_capable_model "$engine")"
-    line="$engine $model"
-    if [[ "$engine" == "$family" ]]; then
-      caller_line="$line"
-    else
-      printf '%s\n' "$line"
-    fi
-  done
-  [[ -n "$caller_line" ]] && printf '%s\n' "$caller_line"
+  family="$(review_normalize_engine "$family")"
+  model="$(review_capable_model "$family" || true)"
+  [[ -n "$model" ]] && printf '%s %s\n' "$family" "$model"
 }
 
 review_is_budget() {
@@ -233,13 +234,14 @@ review_run() {
   local -a candidates=()
   local line
   if [[ -n "$override" ]]; then
-    local forced
-    forced="$(review_capable_model "$override" || true)"
+    local forced_engine forced
+    forced_engine="$(review_normalize_engine "$override")"
+    forced="$(review_capable_model "$forced_engine" || true)"
     if [[ -z "$forced" ]]; then
-      echo "$NAME: unknown engine '$override' (use grok, claude, or codex)." >&2
+      echo "$NAME: unknown engine '$override' (use grok, claude, or chatgpt)." >&2
       return 2
     fi
-    candidates=("$override $forced")
+    candidates=("$forced_engine $forced")
   else
     while IFS= read -r line; do
       [[ -n "$line" ]] && candidates+=("$line")
@@ -248,8 +250,17 @@ review_run() {
 
   if [[ "${REVIEW_DRY:-}" == "1" ]]; then
     echo "$NAME: caller ${caller_engine:-unknown}${caller_model:+ $caller_model}"
+    if [[ ${#candidates[@]} -eq 0 ]]; then
+      echo "$NAME: no provider. A grok session uses grok, a claude session uses claude, a chatgpt session uses chatgpt."
+      return 2
+    fi
     printf '%s\n' "${candidates[@]}" | sed 's/^/try /'
     return 0
+  fi
+
+  if [[ ${#candidates[@]} -eq 0 ]]; then
+    echo "$NAME: cannot tell the caller. A grok session uses grok, a claude session uses claude, a chatgpt session uses chatgpt." >&2
+    return 2
   fi
 
   REVIEW_WORKDIR="$(mktemp -d)"
@@ -258,30 +269,19 @@ review_run() {
   trap "rm -rf \"$REVIEW_WORKDIR\" \"$REVIEW_OUT\"" RETURN
   cd "$REVIEW_WORKDIR"
 
-  local engine model tried=0
-  for line in "${candidates[@]}"; do
-    engine="${line%% *}"
-    model="${line#* }"
-    command -v "$engine" >/dev/null 2>&1 || {
-      echo "$NAME: $engine not on PATH, skipping" >&2
-      continue
-    }
-    tried=1
-    echo "$NAME: trying $engine $model" >&2
-    if review_run_one "$engine" "$model" "$PROMPT"; then
-      if [[ -n "$caller_engine" && "$engine" == "$caller_engine" && -z "$override" ]]; then
-        echo "$NAME: reviewed by the caller's provider ($engine $model); other providers were unavailable or out of budget" >&2
-      else
-        echo "$NAME: reviewed by $engine $model" >&2
-      fi
-      cat "$REVIEW_OUT"
-      return 0
-    fi
-  done
-  if [[ "$tried" -eq 0 ]]; then
-    echo "$NAME: no review provider on PATH." >&2
-  else
-    echo "$NAME: every capable provider failed." >&2
+  local engine model
+  line="${candidates[0]}"
+  engine="${line%% *}"
+  model="${line#* }"
+  if ! command -v "$engine" >/dev/null 2>&1; then
+    echo "$NAME: $engine is not on PATH." >&2
+    return 1
+  fi
+  echo "$NAME: trying $engine $model" >&2
+  if review_run_one "$engine" "$model" "$PROMPT"; then
+    echo "$NAME: reviewed by $engine $model" >&2
+    cat "$REVIEW_OUT"
+    return 0
   fi
   return 1
 }
