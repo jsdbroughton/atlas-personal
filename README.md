@@ -57,3 +57,7 @@ mise run agents-sync
 The argument is the directory that contains `atlas/scripts/sync-agents.py`. Omit it to skip the `personal/` link and the `mise.local.toml` edit. Re-run `./install.sh` after you change other keys in `mise.local.toml`; it rewrites only its own block.
 
 The atlas checkout gitignores `personal/` (`/*` at the atlas root) and `mise.local.toml`. Both stay on the machine.
+
+## Licence
+
+All rights reserved. See `LICENSE`.
