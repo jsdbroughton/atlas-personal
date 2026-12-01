@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""Switch claude.ai connectors off for given Claude Code project paths.
+
+Usage: descope-connectors [--undo] <project-path>...
+
+Merges the names in connectors-off.txt (next to this script) into each path's
+disabledMcpServers in ~/.claude.json. --undo removes exactly those names.
+CLAUDE_JSON names another file, for tests. Claude rewrites this file as it
+runs, so the script writes only when something changes, replaces the file in
+one step, and reads it back to check.
+"""
+import json
+import os
+import sys
+import tempfile
+
+here = os.path.dirname(os.path.realpath(__file__))
+path = os.environ.get("CLAUDE_JSON") or os.path.expanduser("~/.claude.json")
+args = sys.argv[1:]
+undo = "--undo" in args
+projects = [os.path.realpath(a) for a in args if a != "--undo"]
+if not projects:
+    sys.exit(__doc__)
+
+names = [
+    line.strip()
+    for line in open(os.path.join(here, "connectors-off.txt"))
+    if line.strip() and not line.lstrip().startswith("#")
+]
+if not os.path.exists(path):
+    print(f"descope-connectors: {path} does not exist yet; nothing to do")
+    sys.exit(0)
+try:
+    data = json.load(open(path))
+except ValueError as e:
+    sys.exit(f"descope-connectors: {path} is not valid JSON ({e}); left alone")
+
+changed = False
+for p in projects:
+    entry = data.setdefault("projects", {}).setdefault(p, {})
+    current = entry.get("disabledMcpServers", [])
+    if undo:
+        new = [n for n in current if n not in names]
+    else:
+        new = current + [n for n in names if n not in current]
+    if new != current:
+        entry["disabledMcpServers"] = new
+        changed = True
+        print(f"descope-connectors: {p}: {len(new)} connector(s) off")
+    else:
+        print(f"descope-connectors: {p}: unchanged")
+
+if changed:
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path))
+    with os.fdopen(fd, "w") as f:
+        json.dump(data, f, indent=2)
+    os.chmod(tmp, os.stat(path).st_mode)
+    os.replace(tmp, path)
+    back = json.load(open(path))["projects"]
+    for p in projects:
+        got = back.get(p, {}).get("disabledMcpServers", [])
+        ok = all(n not in got for n in names) if undo else all(n in got for n in names)
+        if not ok:
+            sys.exit(f"descope-connectors: {p}: change did not stick; a running session rewrote the file. Run it again")

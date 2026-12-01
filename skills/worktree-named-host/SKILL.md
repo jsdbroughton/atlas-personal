@@ -216,5 +216,6 @@ After the stop, and only in **close down and clean up**:
 - `graphql-codegen --watch` rewrites `packages/frontend-3/lib/common/generated/gql/*`
   from the local schema on boot. That diff is not part of the ticket. Leave
   it out of commits unless the ticket changed the schema.
+- A worktree of the atlas root needs `descope-connectors <worktree path>` once, so its sessions start without the unused claude.ai connectors.
 - Never point a new worktree at another live worktree’s named host (e.g. do not
   reuse `peq.localhost` for an `fea*` ticket).

@@ -11,7 +11,7 @@ if [[ -n "$atlas_main" && ! -f "$atlas_main/atlas/scripts/sync-agents.py" ]]; th
 fi
 
 mkdir -p "$HOME/.local/bin"
-for name in momus ariadne grug lacon; do
+for name in momus ariadne grug lacon descope-connectors; do
   chmod +x "$repo/skills/$name/$name"
   ln -sfn "$repo/skills/$name/$name" "$HOME/.local/bin/$name"
 done
@@ -158,6 +158,17 @@ file.write_text(new)
 file.chmod(mode)
 print(f"install: set ATLAS_PERSONAL_DIR in {path}")
 PY
+fi
+
+if [[ -n "$atlas_main" ]]; then
+  # Claude Code only: switch off the claude.ai connectors atlas sessions do not
+  # use, for the checkout and each of its worktrees.
+  atlas_paths=()
+  while IFS= read -r line; do
+    atlas_paths+=("$line")
+  done < <(git -C "$atlas_main" worktree list --porcelain | sed -n 's/^worktree //p')
+  "$repo/skills/descope-connectors/descope-connectors" "$atlas_main" "${atlas_paths[@]}" ||
+    echo "install: descope-connectors did not finish; run it again"
 fi
 
 echo "install: commands on ~/.local/bin, harnesses pointed at AGENTS.md, ATLAS_PERSONAL_DIR=$repo"
