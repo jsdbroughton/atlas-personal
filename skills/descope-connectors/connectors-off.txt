@@ -1,5 +1,5 @@
-# claude.ai connectors switched off for atlas sessions. One display name per
-# line, as Claude Code lists them. Linear, Slack, Gmail, Intercom and PostHog
+# MCP servers switched off for atlas sessions: claude.ai connectors and one
+# user-level server. One display name per line, as Claude Code lists them. Linear, Slack, Gmail, Intercom and PostHog
 # stay on; the atlas ticket, support and digest work uses them.
 claude.ai Adobe for creativity
 claude.ai Notion
@@ -16,3 +16,5 @@ claude.ai Google Docs
 claude.ai Google Sheets
 claude.ai Google Slides
 claude.ai Freckle
+# The user-level server for the same Freckle service as the connector above.
+freckle
