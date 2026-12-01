@@ -1,0 +1,3 @@
+# Plugins switched off for atlas sessions, as <name>@<marketplace> ids. Forum
+# work happens in other sessions, so the Discourse admin plugin stays off here.
+speckle-discourse-admin@synced
