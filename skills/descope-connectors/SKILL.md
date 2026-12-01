@@ -7,7 +7,7 @@ description: Switch off the claude.ai connectors that atlas sessions do not use,
 `connectors-off.txt` into `disabledMcpServers` for each path in `~/.claude.json`.
 `descope-connectors --undo <project-path>...` removes those names again.
 
-The list switches off about 15 connectors and keeps Linear, Slack, Gmail,
+The list switches off 15 connectors and the user-level `freckle` server, and keeps Linear, Slack, Gmail,
 Intercom and PostHog. Measured in a headless run, that cut the start of a
 session from about 75.6k tokens to 54.4k. Edit `connectors-off.txt` to change
 the set, then run the command again.
