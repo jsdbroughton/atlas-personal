@@ -174,7 +174,7 @@ review_run_one() {
       ;;
     codex)
       printf '%s\n\n---\n\n# Material to review\n\n%s\n' "$prompt" "$MATERIAL" \
-        | codex exec -m "$model" --skip-git-repo-check --sandbox read-only - \
+        | codex exec -m "$model" --skip-git-repo-check --sandbox read-only --ephemeral - \
           >"$REVIEW_OUT" 2>"$err" || code=$?
       ;;
     grok)
