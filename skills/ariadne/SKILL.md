@@ -3,10 +3,11 @@ name: ariadne
 description: >-
   Interaction / use review persona (Ariadne): how people touch and move
   through software — workflows, controls, language, state, recovery — not
-  visual look. Before relying on a UI or UX prototype, or on any proposed
-  change to how someone uses the product, pipe the user, goal, trigger,
-  constraints, and the flow to the `ariadne` shell command and wait for
-  CLEAR, FRICTION, or BLOCKED. Use for journey friction, usability of flows,
+  visual look. On the plan before any UI file is edited, and again on the
+  built result before relying on a UI or UX prototype or any change to how
+  someone uses the product, pipe the user, goal, trigger, constraints, and
+  the flow to the `ariadne` shell command and wait for CLEAR, FRICTION, or
+  BLOCKED. Use for journey friction, usability of flows,
   "is the next action clear", empty/error/recovery behaviour, and copy that
   guides action. Skip pure visual/brand polish unless it blocks recognition
   of what to do. Independent of Momus (correctness) and Grug (code
@@ -190,9 +191,12 @@ delivering the outcome, not the outcome being larger.
 
 ## Independent pass
 
-Before relying on a UI or UX prototype, or on any idea for changing how
-someone uses the product, send it to Ariadne. This is the same kind of pass
-as `momus` is for a plan or diagnosis. The command is `ariadne`. It runs a
+Send a UI or UX prototype, or any idea for changing how someone uses the
+product, to Ariadne at two points: on the plan, before any file is edited, and
+on the built result, before relying on it. The first verdict does not cover
+what the implementation changed, and the second does not replace vetting the
+plan. This is the same kind of pass as `momus` is for a plan or diagnosis.
+The command is `ariadne`. It runs a
 fresh headless process and sees only what you pipe in.
 
 ```bash

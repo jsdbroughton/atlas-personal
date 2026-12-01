@@ -63,13 +63,18 @@ Momus identifies reasoning weaknesses and untested assumptions. He does not inve
 
 ## Independent Ariadne Pass
 
-Before relying on a UI or UX prototype, or on any proposed change to how someone uses the product, send it to Ariadne as an independent second pass on the interaction.
+Send a UI or UX prototype, or any proposed change to how someone uses the product, to Ariadne as an independent second pass on the interaction. Run it at two points:
+
+1. **On the plan, before any file is edited.** Pipe the flow you intend to build, so friction is found while it is still cheap to change. Do not start editing UI until the verdict is back.
+2. **On the built result, before relying on it.** Pipe the flow as built, including the states, copy and failure paths the edits settled. The first verdict does not cover what the implementation changed.
+
+A plan pass does not replace the built pass, and a built pass does not replace the plan pass.
 
 Ariadne is the `ariadne` shell command. Pipe it a single block of text containing:
 
 - the user, the goal, and the trigger
 - relevant constraints
-- the flow and the proposal
+- the flow and the proposal (the plan on the first pass, the flow as built on the second)
 
 ```
 ariadne <<'EOF_MATERIAL'
