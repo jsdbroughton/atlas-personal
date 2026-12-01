@@ -163,7 +163,13 @@ review_run_one() {
   local code=0
   case "$engine" in
     claude)
+      # The four isolation flags matter: without them the headless run loads
+      # the caller's MCP servers, skills and settings (~713k cached tokens,
+      # about $5.70 per pass, measured 2026-12-01) and leaves a session behind.
+      # With them a pass is ~1.6k tokens, about $0.03.
       printf '%s\n' "$MATERIAL" | claude -p --model "$model" --system-prompt "$prompt" --tools "" \
+        --no-session-persistence --strict-mcp-config --mcp-config '{"mcpServers":{}}' \
+        --disable-slash-commands --setting-sources "" \
         >"$REVIEW_OUT" 2>"$err" || code=$?
       ;;
     codex)
