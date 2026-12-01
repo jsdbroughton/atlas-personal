@@ -88,7 +88,12 @@ path, repo = sys.argv[1], sys.argv[2]
 file = pathlib.Path(path)
 text = file.read_text() if file.exists() else ""
 begin, end = "# atlas-personal:begin", "# atlas-personal:end"
-block = f"{begin}\nexport ATLAS_PERSONAL_DIR={shlex.quote(repo)}\n{end}\n"
+# Grok imports ~/.claude/skills although the links above already put every
+# personal skill in ~/.grok/skills. The import costs about 4.4k tokens a session.
+block = (
+    f"{begin}\nexport ATLAS_PERSONAL_DIR={shlex.quote(repo)}\n"
+    f"export GROK_CLAUDE_SKILLS_ENABLED=false\n{end}\n"
+)
 if begin in text and end in text:
     pre, _, rest = text.partition(begin)
     _, _, post = rest.partition(end)
