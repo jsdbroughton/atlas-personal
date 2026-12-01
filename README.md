@@ -32,7 +32,7 @@ The runner lives inside the momus skill. Atlas sync copies one skill directory, 
 
 - `<atlas>/personal` is a symlink to this clone. The session hook runs outside mise and reads that path when the variable is unset.
 - `<atlas>/mise.local.toml` `[env]` is the personal mise file `mise run setup` creates. Install adds `ATLAS_PERSONAL_DIR` there and leaves every other key as it is. Mise then supplies the variable to tasks and to repos under the atlas checkout.
-- `~/.zshenv` exports it for a shell that is not running under mise. Open a new shell after install.
+- `~/.zshenv` exports it for a shell that is not running under mise. Open a new shell after install. The same block sets `GROK_CLAUDE_SKILLS_ENABLED=false`, so Grok reads the skills from `~/.grok/skills` and does not import `~/.claude/skills` a second time. A skill that exists only in `~/.claude/skills` is then invisible to Grok.
 
 A value that exists only in `mise.local.toml` does not reach the session hook. The `personal/` symlink covers that hook. An empty `ATLAS_PERSONAL_DIR` turns personal skills off; install will not replace a value you already set.
 
