@@ -9,6 +9,7 @@ Atlas loads skills from `<atlas-main>/personal/skills/` unless `ATLAS_PERSONAL_D
 - `skills/<name>/` — every repo (`momus`, `ariadne`, `grug`, `lacon`, `clone-project-files`, `worktree-named-host`)
 - `skills/<repo>/<name>/` — that repo only (`speckle-server-internal/speckle-automate-api`)
 - `skills/momus/scripts/review-engine.sh` — runner for `momus`, `ariadne`, and `grug`
+- `agents/<name>.md` — Claude Code sub-agents, linked into `~/.claude/agents` (`code-review-reviewer`)
 - `AGENTS.md` — standing instructions for every harness
 
 ## Harness wiring

@@ -143,6 +143,10 @@ Lacon sees only what you pipe in.
 
 A request for the detail, or to be walked through it, skips Lacon for that reply. Lacon does not rewrite the draft.
 
+## Code-review reviewers (Claude Code)
+
+When running the `code-review` fan-out in Claude Code, spawn each axis reviewer with the sub-agent type `code-review-reviewer`. It starts at about 14k tokens where the default sub-agent starts at about 66k. When that type does not exist on the machine, use the default sub-agent. Other harnesses keep their own.
+
 ## How they relate
 
 Ariadne judges the outcome a person gets: the flow, what they can recognise, and whether they can finish. That outcome may need more interface and more code. That amount is not complexity.
