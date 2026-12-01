@@ -4,8 +4,10 @@ description: Switch off the claude.ai connectors that atlas sessions do not use,
 ---
 
 `descope-connectors <project-path>...` writes the connector names in
-`connectors-off.txt` into `disabledMcpServers` for each path in `~/.claude.json`.
-`descope-connectors --undo <project-path>...` removes those names again.
+`connectors-off.txt` into `disabledMcpServers` for each path in `~/.claude.json`,
+and sets each plugin id in `plugins-off.txt` to `false` under `enabledPlugins` in
+`<path>/.claude/settings.local.json`, keeping the keys already there.
+`descope-connectors --undo <project-path>...` removes those names and ids again.
 
 The list switches off 15 connectors and the user-level `freckle` server, and keeps Linear, Slack, Gmail,
 Intercom and PostHog. Measured in a headless run, that cut the start of a
@@ -19,5 +21,6 @@ the set, then run the command again.
   already loaded, so the change shows in the next session.
 - Claude rewrites `~/.claude.json` as it runs. If the command reports that the
   change did not stick, run it again.
-- Plugins such as the Discourse admin plugin are not connectors and are not
-  touched here.
+- The plugin list holds the Discourse admin plugin, about 142 tools and 2.9k
+  tokens, because forum work happens in other sessions. Edit `plugins-off.txt`
+  to change it.
