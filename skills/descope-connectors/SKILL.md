@@ -1,0 +1,23 @@
+---
+name: descope-connectors
+description: Switch off the claude.ai connectors that atlas sessions do not use, for the atlas checkout and its worktrees, so each model call starts lighter. Use when asked to descope, rescope or undo connectors, and after creating a git worktree of the atlas root. Claude Code only.
+---
+
+`descope-connectors <project-path>...` writes the connector names in
+`connectors-off.txt` into `disabledMcpServers` for each path in `~/.claude.json`.
+`descope-connectors --undo <project-path>...` removes those names again.
+
+The list switches off about 15 connectors and keeps Linear, Slack, Gmail,
+Intercom and PostHog. Measured in a headless run, that cut the start of a
+session from about 75.6k tokens to 54.4k. Edit `connectors-off.txt` to change
+the set, then run the command again.
+
+- Run it for the atlas checkout and each of its worktrees. `install.sh` does
+  that when it is given the atlas checkout. A worktree made later needs the
+  command once, with its path.
+- It changes only the paths you give it. A running session keeps the tools it
+  already loaded, so the change shows in the next session.
+- Claude rewrites `~/.claude.json` as it runs. If the command reports that the
+  change did not stick, run it again.
+- Plugins such as the Discourse admin plugin are not connectors and are not
+  touched here.
