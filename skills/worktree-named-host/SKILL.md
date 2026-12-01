@@ -200,25 +200,19 @@ After the stop, and only in **close down and clean up**:
   `_.path = ["../../node_modules/.bin"]` under `[env]` in that package's
   gitignored `mise.local.toml` instead of editing the tracked file.
 - `post-checkout` can stop at its seed step. When the main checkout has no
-  `packages/server/multiregion.json`, the seed script still runs `cp` on that
-  path, because `nullglob` drops only globs that match nothing, not literal
+  `packages/server/multiregion.json`, the repo's seed script still runs `cp` on
+  that path, because `nullglob` drops only globs that match nothing, not literal
   paths. The task then fails before `mise install` and `pnpm install`. The
-  repo fix was closed unmerged, so this skill carries the patched copy:
-  [`scripts/seed-worktree-local-config.sh`](scripts/seed-worktree-local-config.sh),
-  which is the repo script plus `[[ -e "$src" ]] || continue`. In a
-  speckle-server-internal worktree, run that copy in place of the repo's seed
-  step, then the rest of `post-checkout` by hand:
-
-  ```bash
-  bash <this skill's dir>/scripts/seed-worktree-local-config.sh
-  mise install && pnpm install && pnpm build:public:libs && pnpm --filter @speckle/graphql-explorer build
-  ```
-
+  upstream fix (PR #3837) was closed unmerged. Check whether the repo script has
+  changed before working around it. If it still fails, do the seed step by hand:
+  copy `packages/*/mise.local.toml` and `packages/*/mise.test.local.toml` from
+  the main worktree to the same paths in the new worktree, only where the new
+  worktree lacks the file, and copy `packages/server/multiregion.json` only when
+  the main checkout has it. Then run the rest of `post-checkout` by hand:
+  `mise install && pnpm install && pnpm build:public:libs && pnpm --filter @speckle/graphql-explorer build`.
   Running `mise run post-checkout` first is fine. When it stops at the seed
-  step, the files it copied before failing stay in place, and the patched copy
-  skips them. If the repo script changes upstream, diff it against this copy
-  before trusting the copy. A fresh worktree also has no husky
-  hooks until `pnpm install` has run.
+  step, the files it copied before failing stay in place. A fresh worktree also
+  has no husky hooks until `pnpm install` has run.
 - `graphql-codegen --watch` rewrites `packages/frontend-3/lib/common/generated/gql/*`
   from the local schema on boot. That diff is not part of the ticket. Leave
   it out of commits unless the ticket changed the schema.
