@@ -75,6 +75,12 @@ for skill in "$repo"/skills/*; do
   done
 done
 
+# Claude Code sub-agents only. Codex and Grok start light enough without one.
+for agent in "$repo"/agents/*.md; do
+  [[ -f "$agent" ]] || continue
+  link_skill "$agent" "$HOME/.claude/agents/$(basename "$agent")"
+done
+
 python3 - "$HOME/.zshenv" "$repo" <<'PY'
 import pathlib, shlex, sys
 
