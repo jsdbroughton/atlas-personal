@@ -9,8 +9,8 @@ and sets each plugin id in `plugins-off.txt` to `false` under `enabledPlugins` i
 `<path>/.claude/settings.local.json`, keeping the keys already there.
 `descope-connectors --undo <project-path>...` removes those names and ids again.
 
-The list switches off 13 connectors and the user-level `freckle` server, and
-keeps Linear, Slack, Gmail, Intercom, PostHog, HubSpot and Google Drive. A
+The list switches off 12 connectors and the user-level `freckle` server, and
+keeps Linear, Slack, Gmail, Intercom, PostHog, HubSpot, Google Drive and Notion. A
 15-connector version of the list, measured in a headless run, cut the start of
 a session from about 75.6k tokens to 54.4k. Edit `connectors-off.txt` to change
 the set, then run the command again.
