@@ -21,6 +21,7 @@ the set, then run the command again.
   already loaded, so the change shows in the next session.
 - Claude rewrites `~/.claude.json` as it runs. If the command reports that the
   change did not stick, run it again.
-- The plugin list holds the Discourse admin plugin, about 142 tools and 2.9k
-  tokens, because forum work happens in other sessions. Edit `plugins-off.txt`
-  to change it.
+- `plugins-off.txt` is empty: the Discourse admin plugin (about 142 tools, 2.9k
+  to 5.4k tokens) stays on in atlas sessions. Add a plugin id there to switch
+  it off. Taking an id out of the file does not switch it back on in paths
+  already written; delete its `false` entry from each `.claude/settings.local.json`.
