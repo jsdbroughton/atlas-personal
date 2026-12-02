@@ -9,9 +9,10 @@ and sets each plugin id in `plugins-off.txt` to `false` under `enabledPlugins` i
 `<path>/.claude/settings.local.json`, keeping the keys already there.
 `descope-connectors --undo <project-path>...` removes those names and ids again.
 
-The list switches off 15 connectors and the user-level `freckle` server, and keeps Linear, Slack, Gmail,
-Intercom and PostHog. Measured in a headless run, that cut the start of a
-session from about 75.6k tokens to 54.4k. Edit `connectors-off.txt` to change
+The list switches off 13 connectors and the user-level `freckle` server, and
+keeps Linear, Slack, Gmail, Intercom, PostHog, HubSpot and Google Drive. A
+15-connector version of the list, measured in a headless run, cut the start of
+a session from about 75.6k tokens to 54.4k. Edit `connectors-off.txt` to change
 the set, then run the command again.
 
 - Run it for the atlas checkout and each of its worktrees. `install.sh` does

@@ -1,17 +1,16 @@
 # MCP servers switched off for atlas sessions: claude.ai connectors and one
-# user-level server. One display name per line, as Claude Code lists them. Linear, Slack, Gmail, Intercom and PostHog
-# stay on; the atlas ticket, support and digest work uses them.
+# user-level server. One display name per line, as Claude Code lists them. Linear, Slack, Gmail, Intercom, PostHog,
+# HubSpot and Google Drive stay on; the atlas ticket, support, customer and
+# digest work uses them.
 claude.ai Adobe for creativity
 claude.ai Notion
 claude.ai Figma
-claude.ai HubSpot
 claude.ai Github
 claude.ai Krisp
 claude.ai Pocket
 claude.ai Autodesk Product Help
 claude.ai Claude Docs
 claude.ai Google Calendar
-claude.ai Google Drive
 claude.ai Google Docs
 claude.ai Google Sheets
 claude.ai Google Slides
