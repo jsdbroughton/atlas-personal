@@ -25,7 +25,7 @@ Each skill directory that contains a `SKILL.md` directly under `skills/` is link
 
 ## Commands
 
-`install.sh` puts `momus`, `critic` (same command as `momus`), `ariadne`, `grug`, `lacon`, and `descope-connectors` on `~/.local/bin`. Those links stay on the machine.
+`install.sh` puts `momus`, `critic` (same command as `momus`), `ariadne`, `grug`, `lacon`, `descope-connectors`, and `devstack` (the `worktree-named-host` stack tool) on `~/.local/bin`. Those links stay on the machine.
 
 The runner lives inside the momus skill. Atlas sync copies one skill directory, so a script outside that directory would be missing from the synced tree. `ariadne` and `grug` load `../momus/scripts/review-engine.sh`. That path is the same in this repo and under a repo's `.agents/skills/`.
 

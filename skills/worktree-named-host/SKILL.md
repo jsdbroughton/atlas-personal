@@ -39,99 +39,72 @@ picks **FE-only → remote API** vs **full local stack**.
 
    | Mode | When |
    | --- | --- |
-   | **FE-only → remote** | Change is frontend-3 / viewer UI only; no server, GraphQL schema, migration, or worker work in the ticket; need real projects/models/auth that local seed won’t match cheaply. Prefer staging when prod risk or unreleased API; use prod (`https://app.speckle.systems`) when that is the house pattern for FE spikes. |
-   | **FE-only → running local server** | Same FE-only scope, but local data or a local feature flag is needed, and a local server of the **same era** is already up (usually `:3000`, or another worktree's alternative API port). Point at it rather than starting another. |
-   | **Full local stack** | Ticket touches `packages/server` (or a shared API contract the FE must call); need migrations, local feature flags, queues, multi-region, importers; debugging auth / CORS / same-origin / nginx; offline or must not hit remote. |
-   | **Full local stack on alternative ports** | Full local stack is needed, but another worktree (in this repo or `speckle-next`) already holds `:8081` or `:3000` behind the shared `:8080` ingress. Several features in flight at once is the normal case, so check before you pick plain full local stack. |
+   | **FE-only → remote** | Change is frontend-3 / viewer UI only; no server, GraphQL schema, migration, or worker work; need real projects/models/auth that local seed won't match cheaply. Prefer staging when prod risk or unreleased API; use prod (`https://app.speckle.systems`) when that is the house pattern for FE spikes. |
+   | **FE-only → running local server** | Same scope, but local data or a local feature flag is needed, and a local server of the same era is already up. |
+   | **Local server on the era base** | Server work with no new migration, and no other backend on that base. The default for backend work. |
+   | **Local server on a fork** | The branch adds or edits migrations, rewrites data, or another backend already holds the base. |
 
-   Defaults: pure UI ticket → **FE-only**, against a remote or an
-   already-running local server. Never start a server for a frontend-only
-   ticket. Any server file in scope → **full local stack**, on alternative
-   ports when the ingress backends are taken.
+   Never start a server for a frontend-only ticket.
 
    **Server era is the only thing that must match.** A frontend can share any
-   server of its own era, but never a server of the other era:
-   - **App era:** `speckle-server-internal`, app.speckle.systems and its
-     staging. Its frontend-3 talks to app-era servers only.
-   - **Next era:** `speckle-next`, next.speckle.systems. Its frontend-3 talks
-     to next-era servers only.
+   server of its own era, never one of the other era:
+   - **App era:** `speckle-server-internal`, app.speckle.systems and staging.
+   - **Next era:** `speckle-next`, next.speckle.systems.
 
-   The schemas differ (for example, next has no `insights` and app has no
-   Workflows), so a cross-era pairing boots but breaks on the first query.
-   To find a local listener's era, check which repo its process runs from:
-   `lsof -a -p <pid> -d cwd` shows a path under `speckle-server-internal/`
-   or `speckle-next/`. Do this before reusing `:3000`, because it often
-   belongs to a next worktree.
+   To find a listener's era, `lsof -a -p <pid> -d cwd` shows which repo it
+   runs from.
 
-   **Deps follow the era.** App era publishes Postgres `5432`, Valkey `6379`,
-   and Garage `9000` from the `speckle-server-internal` main checkout. Next
-   era publishes `5433`, `6380`, and `9001` from the `speckle-next` main
-   checkout. Recipe: [`next-era-deps.md`](next-era-deps.md).
+4. **Wire the mode.**
 
-   On every full local stack, read this worktree's
-   `packages/server/mise.local.toml`. Next era keeps `POSTGRES_URL`,
-   `REDIS_URL`, and `S3_ENDPOINT` on `5433`, `6380`, and `9001`, including
-   keys an earlier run left on `5432`. App era keeps the defaults.
-   Frontend-only work sets none of these. When project `speckle-next` is
-   still published on `5432`, recreate it from the next main checkout with
-   the next-era compose file before the app era starts: same project, same
-   volume, next-era ports.
+   **Local server (base or fork): use `devstack`, never hand-edit ports.**
+   It writes this worktree's server, server-test and frontend-3 local mise
+   files, keeping secrets, and backs up what it replaces
+   (`~/.local/state/devstack/backups`).
 
-4. **Port + `mise.local.toml` for that mode.**
+   | Command (run in the worktree) | Does |
+   | --- | --- |
+   | `devstack ls` | stacks, ports, which backends are connected |
+   | `devstack check` | which database this worktree points at, and whether it matches |
+   | `devstack up app\|next` | start an era base |
+   | `devstack use` | point this worktree at its era base |
+   | `devstack fork <short>` | copy the base (database and bucket) into a new stack on its own ports and point this worktree at it |
+   | `devstack stop <stack>` | stop containers, keep data |
+   | `devstack drop <fork> --yes` | delete a fork and its data; ask the user first |
 
-   - **FE-only → remote:** set `HOST = "<short>.localhost"`. Set `PORT` to a
-     free `8xxx` port (`8082+`) that no other worktree's
-     `packages/frontend-3/mise.local.toml` sets, and confirm it with `lsof`.
-     Set `NUXT_PUBLIC_BASE_URL` to `http://<short>.localhost:<PORT>` and
-     `NUXT_PUBLIC_API_ORIGIN` to the remote of this repo's era. Do **not**
-     start `mise run dev:server` unless asked. Do **not** take another
-     worktree's `:8081` or the nginx ingress.
-   - **FE-only → running local server:** set up the frontend as for remote,
-     but point `NUXT_PUBLIC_API_ORIGIN` at the running server, for example
-     `http://<short>.localhost:3000` or another worktree's API port, after
-     checking it is the same era. Don't restart that server or change its
-     config, because it belongs to another worktree. The server allows any
-     origin for CORS, so API calls work from your host. The catch is sign-in.
-     The server sends the post-login redirect to its own `FRONTEND_ORIGIN`,
-     which is the owning worktree's frontend. Sign in there once, or use a
-     token. If that gets in the way, switch to FE-only → remote.
-   - **Full local stack:** same-origin via docker nginx ingress on `:8080`:
-     set both `NUXT_PUBLIC_BASE_URL` and `NUXT_PUBLIC_API_ORIGIN` to
-     `http://<short>.localhost:8080`. Leave Nuxt `PORT` at `8081` unless taken
-     — then pick a free port and say so. Ingress has no `server_name` gate;
-     Host header must reach Vite (next step). Start this era's deps
-     ([`next-era-deps.md`](next-era-deps.md) for next era; `pnpm dev:docker:up`
-     from the app-era main checkout otherwise), then `mise run dev:server`
-     and `mise run dev:frontend-3` (or equivalent).
+   | Stack | Postgres | Valkey | Garage | API | FE | Browse |
+   | --- | --- | --- | --- | --- | --- | --- |
+   | `app` | 5432 | 6379 | 9000 | 3000 | 8081 | `<short>.localhost:8080` (ingress) |
+   | `next` | 5433 | 6380 | 9001 | 3010 | 8091 | `<short>.localhost:8091` |
+   | forks, slot N | 5500+N | 6500+N | 9100+N | 3100+N | 8200+N | `<short>.localhost:8200+N` |
 
-   - **Full local stack on alternative ports:** use this when the shared
-     ingress is busy. Docker nginx on `:8080` (`lsof` shows it as colima's
-     `ssh` mux) proxies to whatever is listening on the host's `:8081` (FE)
-     and `:3000` (API). If another worktree owns either one, possibly in a
-     different repo (`speckle-next` uses the same ports), then
-     `<short>.localhost:8080` reaches *that* worktree's stack. Check the
-     owner with `lsof -a -p <pid> -d cwd`. Skip the ingress, and pick:
-     - an FE port in the `8xxx` range (`8082+`), free and not set as `PORT` in
-       any other worktree's `packages/frontend-3/mise.local.toml`
-     - a free API port (`3001+`)
+   `use` refuses a database holding migrations the checkout lacks, a base for
+   a branch that adds migrations, and a stack another backend is connected
+   to. Treat a refusal as the answer (usually: fork); `--force` needs the
+   user's go-ahead.
 
-     In `packages/frontend-3/mise.local.toml`, set `HOST = "<short>.localhost"`,
-     `PORT` (FE port), `NUXT_PUBLIC_BASE_URL = "http://<short>.localhost:<fe>"`
-     and `NUXT_PUBLIC_API_ORIGIN = "http://<short>.localhost:<api>"`.
+   Secrets and tokens are shared by copying: the worktree keeps its seeded
+   `mise.local.toml` keys, and a fork's database carries the base's users and
+   access tokens. Sign in once per host.
 
-     In `packages/server/mise.local.toml`, set `PORT` (API port),
-     `CANONICAL_URL = "http://<short>.localhost:<api>"` and
-     `FRONTEND_ORIGIN = "http://<short>.localhost:<fe>"`. These override the
-     repo-root `127.0.0.1:8080` defaults for this worktree only.
+   A fork copies the whole bucket. Check Docker disk space first, or pass
+   `--no-blobs` when the work needs no existing files. Fill an empty base
+   from another stack with `devstack seed <stack> --from <stack>`.
 
-     Same-era Postgres, Valkey, Garage, and maildev stay on that era's ports,
-     so start only `dev:server` and `dev:frontend-3`. Next era uses its own
-     project ([`next-era-deps.md`](next-era-deps.md)). When the FE port
-     changes, update `FRONTEND_ORIGIN` and restart both. Check with
-     `serverInfo { canonicalUrl }` on the API port.
+   Not isolated: maildev, telemetry, Authentik, the job cluster, the
+   workflow-runner port, and server tests (the tracked test multi-region
+   config names `speckle2_test` on `5432` for both eras).
 
-   Done when no other listener owns the chosen FE port and the keys match the
-   mode. Hand-back URL uses `<short>.localhost`, never bare `127.0.0.1`.
+   Then `mise run dev:server` and `mise run dev:frontend-3`.
+
+   **FE-only:** set `HOST = "<short>.localhost"` and a free `PORT` (`8300+`)
+   in `packages/frontend-3/mise.local.toml`, `NUXT_PUBLIC_BASE_URL =
+   "http://<short>.localhost:<PORT>"`, and `NUXT_PUBLIC_API_ORIGIN` to the
+   remote of this era or the running local server. Don't restart or
+   reconfigure a server another worktree owns. Its post-login redirect goes
+   to its own `FRONTEND_ORIGIN`; sign in there once or use a token.
+
+   Done when no other listener owns the FE port. Hand-back URL uses
+   `<short>.localhost`, never bare `127.0.0.1`.
 
 5. **Vite `allowedHosts`.** In `packages/frontend-3/nuxt.config.ts`, ensure
    the `NUXT_PUBLIC_BASE_URL` hostname is allowed. Prefer the `baseUrlHost`
@@ -146,13 +119,13 @@ picks **FE-only → remote API** vs **full local stack**.
 
 6. **Hand-back.** Tell the human the browse URL (`http://<short>.localhost:…`),
    the API target (remote host or local stack), and for a local server the
-   era's Postgres, Valkey, and Garage ports. The browse URL uses
+   stack name and its ports. The browse URL uses
    `<short>.localhost`. Re-login once on that host.
 
 ## Two ways to stop
 
 Both modes stop this worktree’s processes and leave every other worktree
-alone, including both eras' Postgres, Valkey, and Garage, and the `:8080`
+alone, including every stack's containers and the `:8080`
 ingress. They differ in what remains on disk.
 
 **Close down** — another session will pick this up. Stop processes only.
@@ -172,7 +145,7 @@ the worktree. Do not do this when the user only asked to close down.
    and the API by the server port that `mise run dev:server` bound. Stop
    those pids. Do not kill a listener whose cwd is a different worktree.
 3. Confirm the FE port and the API port for this worktree are free. The
-   `:8080` ingress and both eras' dep containers keep running.
+   `:8080` ingress and stack containers keep running.
 
 For **close down**, hand back the worktree path, branch, named host, and
 whether the tree is dirty. Do not remove anything else.
@@ -181,7 +154,8 @@ whether the tree is dirty. Do not remove anything else.
 
 After the stop, and only in **close down and clean up**:
 
-1. From the main checkout, `git worktree remove` that path. If it refuses
+1. If this worktree owns a fork (`devstack ls`), offer `devstack drop <fork>
+   --yes`; drop only on a yes. From the main checkout, `git worktree remove` that path. If it refuses
    because of uncommitted work, stop and show the status. Do not force it.
 2. Do not delete the branch if it has commits that are not on its upstream.
    Say that and leave the branch. The short host is free for another
