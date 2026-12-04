@@ -473,7 +473,12 @@ def attach(s, co, host):
         fe_url = api_url = f"http://{name}:8080"
     else:
         fe_url, api_url = f"http://{name}:{s['fe']}", f"http://{name}:{s['api']}"
-    old = read_env(server)
+    # These URLs often sit in a root mise.local.toml; the package file written here wins.
+    old = {
+        **read_env(co.main / "mise.local.toml"),
+        **read_env(co.root / "mise.local.toml"),
+        **read_env(server),
+    }
     values = {
         "PORT": str(s["api"]),
         "CANONICAL_URL": api_url,
