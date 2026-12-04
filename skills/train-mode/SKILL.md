@@ -64,7 +64,8 @@ List whatever could not be fetched in one line, with any decision it forces.
 - **Bounded commands.** Give every network command a timeout through the
   shell tool's own timeout setting. Retry once, then queue it or mark it owed.
   Run long commands in the background, record them under running as they
-  start, and have each write its output to the log and end it with `train-mode-exit: <code>`.
+  start, and have each write its output to the log and end it with
+  `train-mode-exit: <code>`.
 - **Outbox.** Queue pushes, pull requests, comments, messages and ticket
   updates unless the user asks to send one now. The ticket claim above is the
   exception.
@@ -86,30 +87,42 @@ End every reply with the status line:
 
 Pick the note as in Start step 1. Check `git status`, and report each running
 command as finished or failed (the `train-mode-exit` line), running (no such
-line, its ID alive in the shell that issued it) or unknown (neither). Say so before restarting a
-running or unknown one. A check without that line is owed and has no
-verdict. Read remote state for each `uncertain` write, update the
+line, its ID alive in the shell that issued it) or unknown (neither). Say so
+before restarting a running or unknown one. A check without that line is owed
+and has no verdict. Read remote state for each `uncertain` write, update the
 note, and carry on from the next step. One line says where you are.
 
 ## Send and off
 
-`train-mode send` runs steps 1 to 4 and keeps the mode on. `train-mode off`
-runs all five.
+`train-mode send` runs steps 1 to 4, reports as in step 5, and leaves the mode
+as it was, so after `train-mode off` it retries the leftovers with the mode
+still off. `train-mode off` runs all five.
 
-1. Retry an owed ticket claim, then run owed passes and checks before the steps
-   they gate.
+1. Check each running command as in Resume; once reported, only those still
+   running stay listed, and an unknown check is owed. Retry an owed ticket
+   claim, and re-read a ticket that was someone else's, in case it is free now.
+   Then run owed passes and checks before the steps they gate.
 2. Verify each `uncertain` write against the remote.
 3. Show the outbox. An item is **held** while a pass or check that gates it is
    unreachable or failed (show its findings) or its ticket claim is
-   unconfirmed. If the claim turns out to be someone else's, say so first and
-   hold every item for that ticket, even after an earlier *go ahead*; the work
-   stays local until the user decides. Of the rest, an item whose scope still
-   matches what the user asked for is ready to send. Anything else, including
-   an item whose commits or text have since changed (show the difference),
-   needs a go. Ask once for all of them. Items that still cannot be verified
-   are listed apart and not resent.
+   unconfirmed. Of the rest, an item whose scope still matches what the user
+   asked for is ready to send. Anything else, including an item whose commits
+   or text have since changed (show the difference), needs a go. Ask once for
+   all of them. Items that still cannot be verified are listed apart and not
+   resent.
+
+   If the ticket claim turns out to be someone else's, say so first, name them,
+   and hold every item for that ticket, even after an earlier *go ahead*. Offer,
+   with these consequences, and list any pass or check still holding an item:
+   - *send anyway*: overrides their claim only; passes and checks still hold.
+   - *keep them*: they stay in the outbox, held, and so does the note.
+   - *drop them*: they leave the outbox unsent.
+
+   No choice deletes commits or files. Save a dropped item's text to
+   `<task-slug>.dropped.md` beside the note and give its full path.
 4. Send in order, reading each result back.
 5. Report sent, failed, held (with what each waits on), still owed and still
-   running. Delete the note when outbox, owed and running are all clear;
-   otherwise keep it, give its path, and end with "say `train-mode off` again
-   to retry what is left". The restrictions of the mode end either way.
+   running. While the mode is on, keep the note. Once it is off, delete the
+   note when outbox, owed and running are all clear; otherwise keep it, give
+   its path, and end with "say `train-mode send` to retry what is left". The
+   restrictions of the mode end either way.
