@@ -70,6 +70,7 @@ picks **FE-only → remote API** vs **full local stack**.
    | `devstack fork <short>` | copy the base (database and bucket) into a new stack on its own ports and point this worktree at it |
    | `devstack stop <stack>` | stop containers, keep data |
    | `devstack drop <fork> --yes` | delete a fork and its data; ask the user first |
+   | `devstack prune` | delete forks whose worktree is gone |
 
    | Stack | Postgres | Valkey | Garage | API | FE | Browse |
    | --- | --- | --- | --- | --- | --- | --- |
@@ -154,9 +155,12 @@ whether the tree is dirty. Do not remove anything else.
 
 After the stop, and only in **close down and clean up**:
 
-1. If this worktree owns a fork (`devstack ls`), offer `devstack drop <fork>
-   --yes`; drop only on a yes. From the main checkout, `git worktree remove` that path. If it refuses
+1. From the main checkout, `git worktree remove` that path. If it refuses
    because of uncommitted work, stop and show the status. Do not force it.
+   Then, still in the main checkout, run `devstack prune`. It deletes the
+   containers and volumes of forks whose worktree is gone, which is part of
+   clean up and needs no further question. Base stacks, docker images, and
+   forks another worktree points at stay. Report what it removed or kept.
 2. Do not delete the branch if it has commits that are not on its upstream.
    Say that and leave the branch. The short host is free for another
    worktree once this one is gone.

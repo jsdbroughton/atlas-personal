@@ -63,6 +63,8 @@ class Checkout:
         self.era = next((e for e, r in REPOS.items() if r == name), None)
         if not self.era:
             die(f"{name} is neither {' nor '.join(REPOS.values())}")
+        listing = run("git", "worktree", "list", "--porcelain")
+        self.main = Path(listing.splitlines()[0].removeprefix("worktree "))
 
 
 def atlas_main(era):
@@ -180,10 +182,28 @@ def up(s):
     wait_pg(s)
 
 
-def cors(s, origins):
+def cors(s):
     if s["name"] == "app":
         return
-    script = atlas_main("next") / "setup/garage/cors.sh"
+    # Any origin: several worktrees share a stack on their own hosts, and a rule naming
+    # one would lock out the rest. The bucket is loopback-only and needs presigned URLs.
+    rule = {
+        "AllowedOrigins": ["*"],
+        "AllowedMethods": ["GET", "HEAD", "PUT"],
+        "AllowedHeaders": ["*"],
+        "ExposeHeaders": [
+            "ETag",
+            "Content-Length",
+            "Content-Range",
+            "Content-Encoding",
+            "Content-Type",
+            "Accept-Ranges",
+            "Last-Modified",
+            "x-amz-meta-uncompressed-length",
+            "X-Estimated-Content-Length",
+        ],
+        "MaxAgeSeconds": 3600,
+    }
     run(
         "docker",
         "run",
@@ -196,20 +216,15 @@ def cors(s, origins):
         "AWS_SECRET_ACCESS_KEY=minioadminminioadmin",
         "-e",
         "AWS_DEFAULT_REGION=us-east-1",
-        "-e",
-        "AWS_ENDPOINT_URL=http://garage:9000",
-        "-e",
-        f"BUCKET={BUCKET}",
-        "-e",
-        f"FRONTEND_ORIGIN={origins[0]}",
-        "-e",
-        f"CANONICAL_URL={origins[1]}",
-        "-v",
-        f"{script}:/setup/cors.sh:ro",
-        "--entrypoint",
-        "bash",
         AWS,
-        "/setup/cors.sh",
+        "--endpoint-url",
+        "http://garage:9000",
+        "s3api",
+        "put-bucket-cors",
+        "--bucket",
+        BUCKET,
+        "--cors-configuration",
+        json.dumps({"CORSRules": [rule]}),
     )
 
 
@@ -443,9 +458,14 @@ def attach(s, co, host):
             r"https?://([a-z0-9-]+)\.localhost",
             read_env(fe).get("NUXT_PUBLIC_BASE_URL", ""),
         )
+        inherited = read_env(co.main / "packages/frontend-3/mise.local.toml")
+        # A seeded worktree carries the main checkout's host, and with it the authn cookie.
+        seeded = co.root != co.main and read_env(fe).get(
+            "NUXT_PUBLIC_BASE_URL"
+        ) == inherited.get("NUXT_PUBLIC_BASE_URL")
         host = (
             current[1]
-            if current
+            if current and not seeded
             else re.sub(r"[^a-z0-9]+", "-", co.root.name.lower()).strip("-")[:20]
         )
     name = f"{host}.localhost"
@@ -483,7 +503,7 @@ def attach(s, co, host):
             "NUXT_PUBLIC_API_ORIGIN": api_url,
         },
     )
-    cors(s, (fe_url, api_url))
+    cors(s)
     print(
         f"\n{co.root.name} -> stack '{s['name']}'\n"
         f"  browse    {fe_url}\n  api       {api_url}\n"
@@ -609,12 +629,64 @@ def cmd_check(a):
         print(f"  other backend connected: pid {pid} {cwd}")
 
 
+def in_use(s):
+    """The existing worktree that still points at a fork, if any."""
+    listing = run(
+        "git", "-C", str(atlas_main(s["era"])), "worktree", "list", "--porcelain"
+    )
+    roots = [s["owner"], *re.findall(r"(?m)^worktree (.+)$", listing)]
+    for root in map(Path, roots):
+        if not (root / ".git").exists():
+            continue
+        url = read_env(root / "packages/server/mise.local.toml").get("POSTGRES_URL", "")
+        if str(root) == s["owner"] or f":{s['pg']}/" in url:
+            return root
+    return None
+
+
+def destroy(s):
+    if s["base"] or not s["project"].startswith("dev-"):
+        die(f"refusing to delete '{s['name']}': not a fork")
+    label = f"label=com.docker.compose.project={s['project']}"
+    for ls, rm in (
+        (["ps", "-aq"], ["rm", "-f", "-v"]),
+        (["volume", "ls", "-q"], ["volume", "rm"]),
+        (["network", "ls", "-q"], ["network", "rm"]),
+    ):
+        ids = run("docker", *ls, "--filter", label).split()
+        if ids:
+            run("docker", *rm, *ids)
+    (STATE / f"{s['project']}.yml").unlink(missing_ok=True)
+    state = load_state()
+    del state[s["name"]]
+    save_state(state)
+
+
+def prune():
+    """Delete forks whose worktree is gone. Base stacks are not in the state file."""
+    for name in list(load_state()):
+        s = stack(name)
+        if in_use(s):
+            continue
+        others = other_backends(s, Path("/nonexistent"))
+        if others:
+            print(f"kept orphan fork '{name}': backends still connected {others}")
+            continue
+        destroy(s)
+        print(f"removed fork '{name}' (worktree {s['owner']} is gone)")
+
+
+def cmd_prune(_):
+    prune()
+
+
 def cmd_ls(_):
     for n in (*BASES, *load_state()):
         s = stack(n)
         up_ = "up  " if running(s) else "down"
         ports = " ".join(f"{k}={s[k]}" for k in PORT_KEYS)
-        print(f"{n:14} {up_} {s['era']:4} {ports}  {s.get('owner', 'base')}")
+        gone = "" if s["base"] or in_use(s) else "  ORPHAN (devstack prune)"
+        print(f"{n:14} {up_} {s['era']:4} {ports}  {s.get('owner', 'base')}{gone}")
         for pid, cwd in other_backends(s, Path("/nonexistent")).items():
             print(f"{'':14}   backend pid {pid} {cwd}")
 
@@ -644,19 +716,7 @@ def cmd_drop(a):
     others = other_backends(s, Path("/nonexistent"))
     if others:
         die(f"backends still connected: {others}")
-    label = f"label=com.docker.compose.project={s['project']}"
-    for kind, ls, rm in (
-        ("containers", ["ps", "-aq"], ["rm", "-f"]),
-        ("volumes", ["volume", "ls", "-q"], ["volume", "rm"]),
-        ("networks", ["network", "ls", "-q"], ["network", "rm"]),
-    ):
-        ids = run("docker", *ls, "--filter", label).split()
-        if ids:
-            run("docker", *rm, *ids)
-    (STATE / f"{s['project']}.yml").unlink(missing_ok=True)
-    state = load_state()
-    del state[a.stack]
-    save_state(state)
+    destroy(s)
     print(
         f"dropped '{a.stack}'. In {s['owner']}, run `devstack use` to return to the base."
     )
@@ -699,6 +759,9 @@ def main():
     c.add_argument("stack")
     c.add_argument("--from", dest="source", required=True)
     c.set_defaults(fn=cmd_seed)
+    sub.add_parser("prune", help="delete forks whose worktree is gone").set_defaults(
+        fn=cmd_prune
+    )
     c = sub.add_parser("drop", help="delete a fork and its data")
     c.add_argument("stack")
     c.add_argument("--yes", action="store_true")
