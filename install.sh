@@ -16,6 +16,7 @@ for name in momus ariadne grug lacon descope-connectors; do
   ln -sfn "$repo/skills/$name/$name" "$HOME/.local/bin/$name"
 done
 ln -sfn "$repo/skills/momus/momus" "$HOME/.local/bin/critic"
+ln -sfn "$repo/skills/worktree-named-host/devstack" "$HOME/.local/bin/devstack"
 chmod +x "$repo/skills/momus/scripts/review-engine.sh"
 
 # Point a harness's required filename at AGENTS.md. The repo keeps one file.

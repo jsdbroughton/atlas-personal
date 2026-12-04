@@ -1,0 +1,711 @@
+#!/usr/bin/env python3
+"""Local dev data stacks: one base per era, plus isolated forks for backend work.
+
+A stack is Postgres + Valkey + Garage in its own compose project. See SKILL.md.
+"""
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+REPOS = {"app": "speckle-server-internal", "next": "speckle-next"}
+BASES = {
+    "app": dict(
+        project="speckle-server-internal",
+        pg=5432,
+        redis=6379,
+        s3=9000,
+        api=3000,
+        fe=8081,
+    ),
+    "next": dict(
+        project="speckle-next", pg=5433, redis=6380, s3=9001, api=3010, fe=8091
+    ),
+}
+SERVICES = ["postgres", "redis", "garage"]
+PORT_KEYS = ["pg", "redis", "s3", "api", "fe"]
+STATE = Path.home() / ".local/state/devstack"
+RCLONE = "rclone/rclone:1"
+AWS = "amazon/aws-cli:2.37.7"
+BUCKET = "speckle-server"
+BEGIN, END = "# devstack:begin", "# devstack:end"
+# Values that embed a stack port inside a URL whose host is the developer's choice.
+REPORT = {
+    "S3_PUBLIC_ENDPOINT": "s3",
+    "PRIVATE_OBJECTS_SERVER_URL": "api",
+    "PRIVATE_SERVER_URL": "api",
+    "WORKFLOWS_HARNESS_SERVER_URL": "api",
+}
+
+
+def die(msg):
+    sys.exit(f"devstack: {msg}")
+
+
+def run(*cmd, check=True, **kw):
+    p = subprocess.run(cmd, capture_output=True, text=True, **kw)
+    if check and p.returncode:
+        die(f"{' '.join(cmd)}\n{p.stderr.strip() or p.stdout.strip()}")
+    return p.stdout.strip()
+
+
+class Checkout:
+    def __init__(self):
+        self.root = Path(run("git", "rev-parse", "--show-toplevel"))
+        url = run("git", "remote", "get-url", "origin")
+        name = url.rstrip("/").removesuffix(".git").split("/")[-1].split(":")[-1]
+        self.era = next((e for e, r in REPOS.items() if r == name), None)
+        if not self.era:
+            die(f"{name} is neither {' nor '.join(REPOS.values())}")
+
+
+def atlas_main(era):
+    cwd = Path.cwd()
+    for parent in (cwd, *cwd.parents):
+        if (parent / REPOS[era] / "docker-compose-deps.yml").is_file():
+            return parent / REPOS[era]
+    die(f"no {REPOS[era]} checkout above {cwd}; run from inside the atlas")
+
+
+def load_state():
+    f = STATE / "stacks.json"
+    return json.loads(f.read_text()) if f.is_file() else {}
+
+
+def save_state(state):
+    STATE.mkdir(parents=True, exist_ok=True)
+    (STATE / "stacks.json").write_text(json.dumps(state, indent=2) + "\n")
+
+
+def stack(name):
+    if name in BASES:
+        return dict(BASES[name], name=name, era=name, base=True)
+    found = load_state().get(name)
+    if not found:
+        die(f"unknown stack '{name}' (devstack ls)")
+    return dict(found, name=name, base=False)
+
+
+def listening(port):
+    return bool(run("lsof", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-t", check=False))
+
+
+def container(s, service):
+    return run(
+        "docker",
+        "ps",
+        "-q",
+        "--filter",
+        f"label=com.docker.compose.project={s['project']}",
+        "--filter",
+        f"label=com.docker.compose.service={service}",
+    )
+
+
+def running(s):
+    return all(container(s, svc) for svc in SERVICES)
+
+
+def compose(s, *args, env=None):
+    main = atlas_main(s["era"])
+    cmd = [
+        "docker",
+        "compose",
+        "-p",
+        s["project"],
+        "-f",
+        str(main / "docker-compose-deps.yml"),
+    ]
+    # The app base keeps the repo's own ports and full service list.
+    if s["name"] != "app":
+        STATE.mkdir(parents=True, exist_ok=True)
+        s3 = [f"127.0.0.1:{s['s3']}:9000"]
+        bind = os.environ.get("MINIO_BIND_ADDRESS")
+        if bind and bind != "127.0.0.1":
+            s3.append(f"{bind}:{s['s3']}:9000")
+        ports = {
+            "postgres": [f"127.0.0.1:{s['pg']}:5432"],
+            "redis": [f"127.0.0.1:{s['redis']}:6379"],
+            "garage": s3,
+        }
+        text = "services:\n" + "".join(
+            f"  {svc}:\n    ports: !override\n"
+            + "".join(f"      - '{p}'\n" for p in ps)
+            for svc, ps in ports.items()
+        )
+        override = STATE / f"{s['project']}.yml"
+        override.write_text(text)
+        cmd += ["-f", str(override)]
+    return run(*cmd, *args, env={**os.environ, **(env or {})})
+
+
+def wait_pg(s):
+    for _ in range(90):
+        cid = container(s, "postgres")
+        # TCP only: the image's init phase answers on the unix socket and then restarts.
+        if (
+            cid
+            and subprocess.run(
+                [
+                    "docker",
+                    "exec",
+                    cid,
+                    "pg_isready",
+                    "-q",
+                    "-h",
+                    "127.0.0.1",
+                    "-U",
+                    "speckle",
+                ]
+            ).returncode
+            == 0
+        ):
+            return cid
+        time.sleep(1)
+    die(f"{s['name']}: postgres did not become ready")
+
+
+def up(s):
+    if not running(s):
+        busy = [s[k] for k in ("pg", "redis", "s3") if listening(s[k])]
+        if busy:
+            die(f"{s['name']}: ports {busy} are held by something else")
+        compose(s, "up", "-d", *([] if s["name"] == "app" else SERVICES))
+    wait_pg(s)
+
+
+def cors(s, origins):
+    if s["name"] == "app":
+        return
+    script = atlas_main("next") / "setup/garage/cors.sh"
+    run(
+        "docker",
+        "run",
+        "--rm",
+        "--network",
+        f"{s['project']}_default",
+        "-e",
+        "AWS_ACCESS_KEY_ID=minioadmin",
+        "-e",
+        "AWS_SECRET_ACCESS_KEY=minioadminminioadmin",
+        "-e",
+        "AWS_DEFAULT_REGION=us-east-1",
+        "-e",
+        "AWS_ENDPOINT_URL=http://garage:9000",
+        "-e",
+        f"BUCKET={BUCKET}",
+        "-e",
+        f"FRONTEND_ORIGIN={origins[0]}",
+        "-e",
+        f"CANONICAL_URL={origins[1]}",
+        "-v",
+        f"{script}:/setup/cors.sh:ro",
+        "--entrypoint",
+        "bash",
+        AWS,
+        "/setup/cors.sh",
+    )
+
+
+def sql(s, query):
+    return run(
+        "docker",
+        "exec",
+        wait_pg(s),
+        "psql",
+        "-U",
+        "speckle",
+        "-d",
+        "speckle",
+        "-Atc",
+        query,
+    )
+
+
+def applied(s):
+    if sql(s, "select to_regclass('knex_migrations') is null") == "t":
+        return set()
+    return {
+        Path(n).stem for n in sql(s, "select name from knex_migrations").splitlines()
+    }
+
+
+def migration_names(paths):
+    # Direct children only: helpers live in subfolders of a migrations directory.
+    return {
+        m[1] for p in paths if (m := re.search(r"/migrations/(\d[^/]*)\.[tj]s$", p))
+    }
+
+
+def local_migrations(root):
+    files = run(
+        "git",
+        "-C",
+        str(root),
+        "ls-files",
+        "-co",
+        "--exclude-standard",
+        "packages/server/modules",
+    )
+    return migration_names(files.splitlines())
+
+
+def main_migrations(root):
+    files = run(
+        "git",
+        "-C",
+        str(root),
+        "ls-tree",
+        "-r",
+        "--name-only",
+        "origin/main",
+        "packages/server/modules",
+    )
+    return migration_names(files.splitlines())
+
+
+def clone(src, dst, blobs=True):
+    if not running(src):
+        die(f"source stack '{src['name']}' is not running")
+    up(dst)
+    if applied(dst):
+        die(f"'{dst['name']}' already holds data; clone only fills an empty stack")
+    print(f"copying database {src['name']} -> {dst['name']}")
+    dump = subprocess.Popen(
+        ["docker", "exec", wait_pg(src), "pg_dump", "-U", "speckle", "-Fc", "speckle"],
+        stdout=subprocess.PIPE,
+    )
+    restore = subprocess.run(
+        [
+            "docker",
+            "exec",
+            "-i",
+            wait_pg(dst),
+            "pg_restore",
+            "--exit-on-error",
+            "-U",
+            "speckle",
+            "-d",
+            "speckle",
+        ],
+        stdin=dump.stdout,
+        capture_output=True,
+        text=True,
+    )
+    if dump.wait() or restore.returncode:
+        die(f"database copy failed: {restore.stderr.strip()}")
+    if not blobs:
+        return
+    # S3-level copy: both stores stay up, and object metadata survives.
+    print(f"copying bucket {src['name']} -> {dst['name']}")
+    env = []
+    for alias, s in (("SRC", src), ("DST", dst)):
+        cfg = dict(
+            TYPE="s3",
+            PROVIDER="Other",
+            REGION="us-east-1",
+            ACCESS_KEY_ID="minioadmin",
+            SECRET_ACCESS_KEY="minioadminminioadmin",
+            ENDPOINT=f"http://{alias.lower()}store:9000",
+        )
+        for k, v in cfg.items():
+            env += ["-e", f"RCLONE_CONFIG_{alias}_{k}={v}"]
+    helper = f"devstack-copy-{dst['project']}"
+    run("docker", "rm", "-f", helper, check=False)
+    ips = {}
+    for alias, s in (("srcstore", src), ("dststore", dst)):
+        ips[alias] = run(
+            "docker",
+            "inspect",
+            "-f",
+            f'{{{{(index .NetworkSettings.Networks "{s["project"]}_default").IPAddress}}}}',
+            container(s, "garage"),
+        )
+    run(
+        "docker",
+        "create",
+        "--name",
+        helper,
+        "--network",
+        f"{src['project']}_default",
+        *[a for k, v in ips.items() for a in ("--add-host", f"{k}:{v}")],
+        *env,
+        RCLONE,
+        "copy",
+        "--metadata",
+        f"SRC:{BUCKET}",
+        f"DST:{BUCKET}",
+    )
+    try:
+        run("docker", "network", "connect", f"{dst['project']}_default", helper)
+        run("docker", "start", "-a", helper)
+    finally:
+        run("docker", "rm", "-f", helper, check=False)
+
+
+def read_env(path):
+    if not path.is_file():
+        return {}
+    return dict(re.findall(r'(?m)^([A-Z0-9_]+)\s*=\s*"([^"]*)"', path.read_text()))
+
+
+def write_env(path, values):
+    text = path.read_text() if path.is_file() else "[env]\n"
+    if path.is_file():
+        STATE.mkdir(parents=True, exist_ok=True)
+        backup = (
+            STATE
+            / "backups"
+            / f"{int(time.time())}-{str(path).strip('/').replace('/', '_')}"
+        )
+        backup.parent.mkdir(exist_ok=True)
+        shutil.copy2(path, backup)
+    text = re.sub(rf"(?ms)^{BEGIN}\n.*?^{END}\n", "", text)
+    keys = "|".join(values)
+    text = re.sub(rf"(?m)^((?:{keys})\s*=.*)$", r"# devstack replaced: \1", text)
+    block = (
+        f"{BEGIN}\n" + "".join(f'{k} = "{v}"\n' for k, v in values.items()) + f"{END}\n"
+    )
+    if re.search(r"(?m)^\[env\][ \t]*$", text):
+        text = re.sub(
+            r"(?m)^\[env\][ \t]*\n?", lambda _: "[env]\n" + block, text, count=1
+        )
+    else:
+        text = f"[env]\n{block}{text}"
+    path.write_text(text)
+
+
+def other_backends(s, root):
+    """Node processes outside this worktree that are connected to the stack's Valkey."""
+    found = {}
+    pids = run(
+        "lsof",
+        "-nP",
+        "-a",
+        "-c",
+        "node",
+        f"-iTCP:{s['redis']}",
+        "-sTCP:ESTABLISHED",
+        "-t",
+        check=False,
+    )
+    for pid in pids.split():
+        cwd = run("lsof", "-a", "-p", pid, "-d", "cwd", "-Fn", check=False).rpartition(
+            "\nn"
+        )[2]
+        if cwd and not Path(cwd).is_relative_to(root):
+            found[pid] = cwd
+    return found
+
+
+def preflight(s, co, force):
+    if s["era"] != co.era:
+        die(f"stack '{s['name']}' is {s['era']} era; this checkout is {co.era}")
+    if read_env(co.root / "packages/server/mise.local.toml").get(
+        "MULTI_REGION_CONFIG_PATH"
+    ):
+        die(
+            "MULTI_REGION_CONFIG_PATH is set, so POSTGRES_URL would be ignored; unset it first"
+        )
+    db, here = applied(s), local_migrations(co.root)
+    foreign = sorted(db - here)
+    if foreign:
+        die(
+            f"'{s['name']}' database has {len(foreign)} migrations this checkout lacks (last: {foreign[-1]}).\n"
+            "Update the branch, or use a stack that matches it."
+        )
+    added = sorted(here - main_migrations(co.root))
+    if s["base"] and added and not force:
+        die(
+            f"this branch adds migrations ({', '.join(added[:3])}); run `devstack fork <name>` "
+            "so the base stays on main (--force to override)"
+        )
+    others = other_backends(s, co.root)
+    if others and not force:
+        die(
+            f"another backend is using '{s['name']}' and would take this one's queue jobs:\n"
+            + "".join(f"  pid {p}  {c}\n" for p, c in others.items())
+            + "Stop it, or `devstack fork <name>` (--force to override)"
+        )
+
+
+def attach(s, co, host):
+    server = co.root / "packages/server/mise.local.toml"
+    fe = co.root / "packages/frontend-3/mise.local.toml"
+    if not host:
+        current = re.match(
+            r"https?://([a-z0-9-]+)\.localhost",
+            read_env(fe).get("NUXT_PUBLIC_BASE_URL", ""),
+        )
+        host = (
+            current[1]
+            if current
+            else re.sub(r"[^a-z0-9]+", "-", co.root.name.lower()).strip("-")[:20]
+        )
+    name = f"{host}.localhost"
+    if s["name"] == "app":
+        fe_url = api_url = f"http://{name}:8080"
+    else:
+        fe_url, api_url = f"http://{name}:{s['fe']}", f"http://{name}:{s['api']}"
+    old = read_env(server)
+    values = {
+        "PORT": str(s["api"]),
+        "CANONICAL_URL": api_url,
+        "FRONTEND_ORIGIN": fe_url,
+        "POSTGRES_URL": f"postgres://speckle:speckle@127.0.0.1:{s['pg']}/speckle",
+        "REDIS_URL": f"redis://127.0.0.1:{s['redis']}",
+        "S3_ENDPOINT": f"http://127.0.0.1:{s['s3']}",
+    }
+    for key, kind in REPORT.items():
+        if key in old:
+            values[key] = re.sub(r":\d+(?=/|$)", f":{s[kind]}", old[key])
+    write_env(server, values)
+    # mise.local beats mise.test, so test mode needs its own override or it inherits the dev URLs.
+    write_env(
+        co.root / "packages/server/mise.test.local.toml",
+        {
+            "POSTGRES_URL": f"postgres://speckle:speckle@127.0.0.1:{s['pg']}/speckle2_test",
+            "REDIS_URL": f"redis://127.0.0.1:{s['redis']}/1",
+        },
+    )
+    write_env(
+        fe,
+        {
+            "HOST": "127.0.0.1" if s["name"] == "app" else name,
+            "PORT": str(s["fe"]),
+            "NUXT_PUBLIC_BASE_URL": fe_url,
+            "NUXT_PUBLIC_API_ORIGIN": api_url,
+        },
+    )
+    cors(s, (fe_url, api_url))
+    print(
+        f"\n{co.root.name} -> stack '{s['name']}'\n"
+        f"  browse    {fe_url}\n  api       {api_url}\n"
+        f"  postgres  {s['pg']}   valkey {s['redis']}   garage {s['s3']}\n"
+        "(Re)start this worktree's dev:server and dev:frontend-3 to pick it up."
+    )
+
+
+def cmd_up(a):
+    s = stack(a.stack)
+    up(s)
+    print(f"{s['name']}: postgres {s['pg']}, valkey {s['redis']}, garage {s['s3']}")
+
+
+def cmd_use(a):
+    co = Checkout()
+    s = stack(a.stack or co.era)
+    if not running(s):
+        die(f"'{s['name']}' is not running: devstack up {s['name']}")
+    preflight(s, co, a.force)
+    attach(s, co, a.host)
+
+
+def cmd_fork(a):
+    co = Checkout()
+    state = load_state()
+    if (
+        a.name in BASES
+        or a.name in state
+        or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,30}", a.name)
+    ):
+        die("pick an unused lowercase name")
+    if read_env(co.root / "packages/server/mise.local.toml").get(
+        "MULTI_REGION_CONFIG_PATH"
+    ):
+        die(
+            "MULTI_REGION_CONFIG_PATH is set, so POSTGRES_URL would be ignored; unset it first"
+        )
+    src = stack(a.source or co.era)
+    if src["era"] != co.era:
+        die(f"source is {src['era']} era; this checkout is {co.era}")
+    if not running(src):
+        die(f"source stack '{src['name']}' is not running")
+    missing = sorted(applied(src) - local_migrations(co.root))
+    if missing:
+        die(
+            f"'{src['name']}' has {len(missing)} migrations this checkout lacks (last: {missing[-1]}); update the branch"
+        )
+    taken = {s["slot"] for s in state.values()}
+    for slot in range(1, 40):
+        ports = dict(
+            pg=5500 + slot,
+            redis=6500 + slot,
+            s3=9100 + slot,
+            api=3100 + slot,
+            fe=8200 + slot,
+        )
+        if slot not in taken and not any(listening(ports[k]) for k in PORT_KEYS):
+            break
+    else:
+        die("no free slot")
+    if not a.no_blobs:
+        used = run(
+            "docker",
+            "exec",
+            container(src, "garage"),
+            "/garage",
+            "bucket",
+            "info",
+            BUCKET,
+            check=False,
+        )
+        size = re.search(r"(?m)^Size:\s+(.*)$", used)
+        print(
+            f"the fork duplicates the bucket{' (' + size[1] + ')' if size else ''} on the docker disk; --no-blobs skips it"
+        )
+    state[a.name] = dict(
+        ports,
+        slot=slot,
+        era=co.era,
+        project=f"dev-{co.era}-{a.name}",
+        owner=str(co.root),
+    )
+    save_state(state)
+    s = stack(a.name)
+    clone(src, s, blobs=not a.no_blobs)
+    attach(s, co, a.host)
+
+
+def cmd_seed(a):
+    """Fill an empty base from another stack, possibly of the other era."""
+    dst, src = stack(a.stack), stack(a.source)
+    clone(src, dst)
+    extra = (
+        applied(dst)
+        - local_migrations(atlas_main(dst["era"]))
+        - main_migrations(atlas_main(dst["era"]))
+    )
+    if extra:
+        quoted = ",".join(f"'{n}.{ext}'" for n in extra for ext in ("js", "ts"))
+        sql(dst, f"delete from knex_migrations where name in ({quoted})")
+        print(
+            f"removed {len(extra)} migration records the {dst['era']} code does not have "
+            "(their schema changes remain in the copy):\n  "
+            + "\n  ".join(sorted(extra))
+        )
+
+
+def cmd_check(a):
+    co = Checkout()
+    url = read_env(co.root / "packages/server/mise.local.toml").get("POSTGRES_URL", "")
+    port = int(m[1]) if (m := re.search(r":(\d+)/", url)) else 5432
+    known = [stack(n) for n in (*BASES, *load_state())]
+    s = next((s for s in known if s["pg"] == port), None)
+    if not s:
+        die(f"no known stack on postgres port {port}")
+    wrong_era = "" if s["era"] == co.era else f"  WRONG ERA: this checkout is {co.era}"
+    print(f"{co.root.name} -> '{s['name']}' (postgres {port}){wrong_era}")
+    db, here = applied(s), local_migrations(co.root)
+    print(f"  in database, not in checkout: {len(db - here)}")
+    print(f"  in checkout, not yet applied: {len(here - db)}")
+    for pid, cwd in other_backends(s, co.root).items():
+        print(f"  other backend connected: pid {pid} {cwd}")
+
+
+def cmd_ls(_):
+    for n in (*BASES, *load_state()):
+        s = stack(n)
+        up_ = "up  " if running(s) else "down"
+        ports = " ".join(f"{k}={s[k]}" for k in PORT_KEYS)
+        print(f"{n:14} {up_} {s['era']:4} {ports}  {s.get('owner', 'base')}")
+        for pid, cwd in other_backends(s, Path("/nonexistent")).items():
+            print(f"{'':14}   backend pid {pid} {cwd}")
+
+
+def cmd_stop(a):
+    s = stack(a.stack)
+    ids = run(
+        "docker",
+        "ps",
+        "-q",
+        "--filter",
+        f"label=com.docker.compose.project={s['project']}",
+    ).split()
+    if ids:
+        run("docker", "stop", *ids)
+    print(f"{s['name']}: stopped, data kept")
+
+
+def cmd_drop(a):
+    s = stack(a.stack)
+    if s["base"]:
+        die("base stacks are never dropped by devstack")
+    if not a.yes:
+        die(
+            f"this deletes the database and bucket of '{s['name']}' ({s['owner']}); repeat with --yes"
+        )
+    others = other_backends(s, Path("/nonexistent"))
+    if others:
+        die(f"backends still connected: {others}")
+    label = f"label=com.docker.compose.project={s['project']}"
+    for kind, ls, rm in (
+        ("containers", ["ps", "-aq"], ["rm", "-f"]),
+        ("volumes", ["volume", "ls", "-q"], ["volume", "rm"]),
+        ("networks", ["network", "ls", "-q"], ["network", "rm"]),
+    ):
+        ids = run("docker", *ls, "--filter", label).split()
+        if ids:
+            run("docker", *rm, *ids)
+    (STATE / f"{s['project']}.yml").unlink(missing_ok=True)
+    state = load_state()
+    del state[a.stack]
+    save_state(state)
+    print(
+        f"dropped '{a.stack}'. In {s['owner']}, run `devstack use` to return to the base."
+    )
+
+
+def main():
+    p = argparse.ArgumentParser(prog="devstack", description=__doc__.splitlines()[0])
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("ls", help="stacks, ports, connected backends").set_defaults(
+        fn=cmd_ls
+    )
+    sub.add_parser("check", help="does this worktree match its database?").set_defaults(
+        fn=cmd_check
+    )
+    for name, fn, text in (
+        ("up", cmd_up, "start a stack"),
+        ("stop", cmd_stop, "stop, keeping data"),
+    ):
+        c = sub.add_parser(name, help=text)
+        c.add_argument("stack")
+        c.set_defaults(fn=fn)
+    c = sub.add_parser(
+        "use", help="point this worktree at a stack (default: its era base)"
+    )
+    c.add_argument("stack", nargs="?")
+    c.add_argument("--host", help="<host>.localhost label")
+    c.add_argument("--force", action="store_true")
+    c.set_defaults(fn=cmd_use)
+    c = sub.add_parser("fork", help="new isolated copy for this worktree")
+    c.add_argument("name")
+    c.add_argument("--from", dest="source", help="stack to copy (default: era base)")
+    c.add_argument("--host")
+    c.add_argument(
+        "--no-blobs",
+        action="store_true",
+        help="copy the database only; uploaded files will be missing",
+    )
+    c.set_defaults(fn=cmd_fork)
+    c = sub.add_parser("seed", help="fill an empty stack from another")
+    c.add_argument("stack")
+    c.add_argument("--from", dest="source", required=True)
+    c.set_defaults(fn=cmd_seed)
+    c = sub.add_parser("drop", help="delete a fork and its data")
+    c.add_argument("stack")
+    c.add_argument("--yes", action="store_true")
+    c.set_defaults(fn=cmd_drop)
+    a = p.parse_args()
+    a.fn(a)
+
+
+if __name__ == "__main__":
+    main()
