@@ -152,6 +152,14 @@ A request for the detail, or to be walked through it, skips Lacon for that reply
 
 When running the `code-review` fan-out in Claude Code, spawn each axis reviewer with the sub-agent type `code-review-reviewer`. It starts at about 14k tokens where the default sub-agent starts at about 66k. When that type does not exist on the machine, use the default sub-agent. Other harnesses keep their own.
 
+## Where the passes do not run
+
+Momus, Ariadne, Grug and Lacon stay out of an `approver` run and the
+`code-review` fan-out it starts. Those are already an independent review of
+someone else's change, and the color rests on the Risk report and the diff
+alone. Do not pipe the color, the ledger, a Risk finding or the review body
+to any of them.
+
 ## How they relate
 
 Ariadne judges the outcome a person gets: the flow, what they can recognise, and whether they can finish. That outcome may need more interface and more code. That amount is not complexity.
