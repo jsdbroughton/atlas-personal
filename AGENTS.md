@@ -25,7 +25,8 @@ them before the hand-back:
 
 Sign in to a local dev server or a frontend on localhost (`*.localhost`, a
 worktree's named host) with the username and password saved in 1Password
-under **Dev Servers**. Use no other account and make up no test account. Fill
+as **Dev Servers** (vault **Employee**, website `*.localhost:*`, so it
+matches every worktree host and port). Use no other account and make up no test account. Fill
 it through the password-manager flow, so the values never pass through chat.
 
 ## atlas-personal
