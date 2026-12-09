@@ -64,7 +64,7 @@ Work needs one repo. Ask spans repos, or nobody can say what done looks like: po
 
 ### Plan
 
-1. Pick the repo from `AGENTS.md` (source-of-truth rules), `atlas/context-map.md` and `atlas/repos/<name>.md`.
+1. The thread has an `investigate-<n>.md`: start from its findings, repo and evidence, and say so in the plan. Otherwise pick the repo from `AGENTS.md` (source-of-truth rules), `atlas/context-map.md` and `atlas/repos/<name>.md`.
 2. Repo known to Orca (`orca repo list`)? If not and `$ATLAS/<repo>` is a git clone, `orca repo add` it. Not cloned: say so and stop.
 3. Post the plan as one message:
    - repo, and why that one
