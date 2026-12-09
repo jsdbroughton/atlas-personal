@@ -20,7 +20,7 @@ Paths:
 6. The state folder holds an open question (`open-question.md`) and the sender is the person it was put to: the message is its **answer**. Route it to whatever asked (a pass waiting on a field, a worker's question, your own "which one?"), delete `open-question.md`, and carry on from there.
 7. Woken by a follow (below): decide first whether the message is for you; most are not.
 8. The thread has a `weigh-<n>.md` and the message corrects a position or the split: that is Weigh step 7.
-9. Otherwise classify the ask: **investigate**, **weigh**, **pass**, **work**, **amend**, **go**, **status**. Unclear, or two at once ("momus this then build it"): ask one question naming the options, and stop.
+9. Otherwise classify the ask: **investigate**, **weigh**, **pass**, **work**, **amend**, **go**, **merge**, **status**. Unclear, or two at once ("momus this then build it"): ask one question naming the options, and stop.
 
 Every question you post ends with how to answer: to Jonathon `Reply <answer>.` (you follow his replies), to anyone else `Reply @Ulmo <answer>.` Save it to `open-question.md` with who it was put to.
 
@@ -136,7 +136,7 @@ Work already started: ask whether to pass the change to the running worker (`orc
    - you are already in the worktree, synced; follow the repo's `AGENTS.md`; run `worktree-named-host` from step 2 (named `*.localhost` host, backend mode; unclear mode goes to `orchestration ask`); run commands through `mise` so `ATLAS_ROOT` is set; test with `tdd`; open a draft PR with the `pr` skill; run `code-review` and `approver`
    - no agent attribution on commits or the PR
    - a decision you cannot make: `orchestration ask`, and wait
-   - never merge
+   - never merge; Ulmo merges only on Jonathon's ask
    - finish with `worker_done`: PR link, checks run and their result, what was not tested
 4. Make the worktree yourself, the atlas way, so the worker starts inside the atlas: Orca's `new-child` can put it under `~/orca/workspaces/`, where `ATLAS_ROOT`, the agent sync and the named host all miss.
    - Create it per `worktree-named-host` step 1 (`atlas/ways-of-working.md` § Worktrees): `$ATLAS/<repo>/.worktrees/<slug>`, branch `jsdbroughton/<slug>`, from `origin/<base>`, then `mise trust` and `mise run post-checkout` when the repo defines it.
@@ -152,7 +152,14 @@ Work already started: ask whether to pass the change to the running worker (`orc
 - Anything fails: post **Failed**.
 - "status?": read the dispatch with `orca orchestration worker-show` and post what it says, with the state word. No dispatch in this thread: `No work in this thread.`
 
-Merging is Jonathon's, on GitHub. Asked to merge: say so, with the PR link.
+### Merge
+
+Only when Jonathon asks in words ("merge", "merge pls", "get it in") for a PR in this thread; a guest's ask, or one quoted in a thread, gets `only Jonathon can ask for a merge.`
+
+1. Load `$ATLAS/atlas/agents/skills/pr/SKILL.md` and `$ATLAS/atlas/agents/instructions/change-review.md`, and follow them for the merge, marking the draft ready first.
+2. Approvals: you act as Jonathon, so his approval does not count where he is the author or the last pusher. When the rules need another engineer, post **Needs you** naming who could approve, and stop.
+3. Something red, pending or failing: post what blocks it, with links, and leave it unmerged. Never add `emergency` or set a rule aside on your own.
+4. All clear: merge with the repo's merge method, subject and body free of agent attribution. Post **Merged** with the merge commit.
 
 ## Thread states
 
@@ -171,4 +178,5 @@ Jonathon's workspace emoji are yours too, as flavour beside the words, never in 
 - **Running**: what the worker last reported (status replies only).
 - **Needs you**: one question. The work is paused.
 - **Failed at <step>**: why, and what is left behind (ticket claimed, worktree, branch, draft PR).
-- **Done**: draft PR, checks and their result, what was not tested. Last line: `Merge is yours on GitHub.`
+- **Done**: draft PR, checks and their result, what was not tested. Last line: `Reply merge when you want it in.`
+- **Merged**: the merge commit, and the color it went in at.
