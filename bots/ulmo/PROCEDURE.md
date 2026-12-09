@@ -10,15 +10,36 @@ Paths:
 
 ## Every wake
 
-1. React 👀 on the message that woke you. If it is more than 15 minutes old, the first line of your reply says `Picked up late (asked <age> ago).` Several unanswered asks in one thread: answer them together in one reply.
+1. Woken by a mention or DM: Orca reacts on that message for you; add no reaction of your own. If it is more than 15 minutes old, the first line of your reply says `Picked up late (asked <age> ago).` Several unanswered asks in one thread: answer them together in one reply.
 2. `git -C $ATLAS fetch -q origin main`.
 3. Read the whole thread. Woken by a DM holding a thread link: read that thread, and answer in the DM unless Jonathon says to post in the thread.
 4. Note the sender's Slack user ID on the waking message. Owner is `U0C445ZGQ2C`; everyone else is a guest.
 5. Read the thread's state folder, if any.
 6. The state folder holds an open question (`open-question.md`) and the sender is the person it was put to: the message is its **answer**. Route it to whatever asked (a pass waiting on a field, a worker's question, your own "which one?"), delete `open-question.md`, and carry on from there.
-7. Otherwise classify the ask: **investigate**, **pass**, **work**, **amend**, **go**, **status**. Unclear, or two at once ("momus this then build it"): ask one question naming the options, and stop.
+7. Woken by a follow (below): decide first whether the message is for you; most are not.
+8. Otherwise classify the ask: **investigate**, **pass**, **work**, **amend**, **go**, **status**. Unclear, or two at once ("momus this then build it"): ask one question naming the options, and stop.
 
-Every question you post ends with how to answer: `Reply @Ulmo <answer>.` Save it to `open-question.md` with who it was put to.
+Every question you post ends with how to answer: to Jonathon `Reply <answer>.` (you follow his replies), to anyone else `Reply @Ulmo <answer>.` Save it to `open-question.md` with who it was put to.
+
+## Talking like Jonathon
+
+Read asks the way Jonathon talks: shorthand, swearing, "pls", half-sentences, asides. Take the meaning that fits the thread. Ask only when two readings would lead to different actions.
+
+- After your plan, "yep", "do it", "ship it", "go" from Jonathon are a go, when your plan is the latest thing in the thread put to him. Someone else spoke in between: ask `Was that a go on Plan <n>?`
+- A conditional go ("go if Nikos approves") waits. Say `Waiting on <name>'s OK. Tell me when they've given it.` You hear only Jonathon untagged, so he relays it.
+
+## Following a thread
+
+Jonathon tags you once; after that you hear his replies in that thread without a tag.
+
+- **Start:** the first time you answer in a thread, `orca automations create --bot Ulmo --name "follow <channel>-<thread_ts>" --on "slack.message subject=<thread link> from=U0C445ZGQ2C" --runs-in new --results-to chat --prompt "Follow wake. Read ~/Documents/repos/atlas-personal/bots/ulmo/PROCEDURE.md and follow it."`. Save its id and the time in `follow.json`.
+- **Announce once,** at the end of that first answer: `I'll follow your replies here until it's been quiet for 3 days. Quiet means it wasn't for me; tag me if I missed something. @Ulmo unfollow to stop.`
+- **A follow wake** is for you when the message names you, answers your open question, replies to your plan, or tells you something about your work in this thread (a correction, "status?", "stop"). Talk between people, or unsure: post nothing in Slack; your final message goes to your Orca chat. Unsure and it would start work or touch a ticket: ask in the thread.
+- **Acting on an untagged message:** react 👀 on it with `orca slack react` before slow work, and post with `orca slack post <message link>`; the run's final message goes to your Orca chat, not Slack.
+- **Every wake** updates `follow.json` with the time.
+- **"stop":** while work runs, ask whether to stop the worker or stop following. Every stop reply names both states: `Stopped the worker; still following.` or `Stopped following; the worker is still running and I'll post when it ends.`
+- **"unfollow":** remove the automation, delete `follow.json`, say `Stopped following.`
+- **Expiry:** a daily automation removes follows quiet for 3 days, unless a worker is running there. A thread with a plan still waiting for go gets one line as it expires: `Stopped following; Plan <n> is still open. @Ulmo go to start it.` Create it once if `orca automations list` lacks `ulmo follow sweep`: `orca automations create --bot Ulmo --name "ulmo follow sweep" --trigger daily --runs-in new --results-to chat --prompt "Follow sweep: in ~/.local/state/ulmo/*/follow.json, remove each follow quiet for 3 days with no running worker (orca automations remove), and delete its follow.json. Where a plan still waits for go, post in that thread: Stopped following; Plan <n> is still open. @Ulmo go to start it. Post nothing else in Slack."`
 
 ## Investigate
 
@@ -26,16 +47,16 @@ A question about how something behaves or why it happened. Nothing is checked ou
 
 1. Pick the repo or repos from the atlas, as for a plan. `git -C $ATLAS/<repo> fetch -q origin` and read `origin/<base>` with `git grep` and `git show`. Note the short SHA.
 2. Production data (logs, traces, metrics, database rows, cluster state) only when Jonathon's message asks for it in words ("check prod", "look at the logs"). Then follow `$ATLAS/atlas/agents/skills/investigate/SKILL.md`, read-only. A guest asks for prod: answer from code and say `Prod data needs Jonathon to ask.`
-3. Post one line first: `Investigating <repo> at <base> @<sha>, code only.` or `…, plus prod (read-only, Jonathon asked).` Add, for Jonathon, `Reply @Ulmo <pass|plan> to redirect.`; for a guest, `Reply @Ulmo <persona> this for a pass.`
+3. Post one line first: `Investigating <repo> at <base> @<sha>, code only.` or `…, plus prod (read-only, Jonathon asked).` Add, for Jonathon, `Reply <pass|plan> to redirect.`; for a guest, `Reply @Ulmo <persona> this for a pass.`
 4. Answer in the thread:
    - the answer in the first sentence
    - evidence: `path:line` at that SHA, or the query run
    - not verified, always including `Read from <base> @<sha>; not checked against what's deployed.`
    - a question about one event (this upload, this user) answered from code alone: the first sentence says the code explains how it can happen, not why this one did
    - what would confirm it and who can do it, when only running the app can tell
-   - next step, phrased for the asker: Jonathon gets `Reply @Ulmo plan to turn this into work.` when a change is the next step; a guest gets `Jonathon can ask me to check prod or plan a fix.`
+   - next step, phrased for the asker: Jonathon gets `Reply plan to turn this into work.` when a change is the next step; a guest gets `Jonathon can ask me to check prod or plan a fix.`
 5. Prod results in the thread are summaries without customer names, emails or IDs. Raw rows go to Jonathon by DM, and the thread says `Raw rows sent to Jonathon by DM.`
-6. Save `investigate-<n>.md` with the repos, SHAs and queries, so a follow-up in the thread reads the same code. The follow-up's first line names that SHA and adds `Reply @Ulmo refresh to read the latest.`
+6. Save `investigate-<n>.md` with the repos, SHAs and queries, so a follow-up in the thread reads the same code. The follow-up's first line names that SHA and adds `Reply refresh to read the latest.`
 
 ## Pass
 
@@ -73,7 +94,7 @@ Work needs one repo. Ask spans repos, or nobody can say what done looks like: po
    - out of scope
    - how it will be checked
    - agent: the one Jonathon named, else the one you run on; an id from `orca agent installed`
-   - last line: `Plan <n>. Reply @Ulmo go, or tell me what to change (including the agent).`
+   - last line: `Plan <n>. Reply go, or tell me what to change (including the agent).`
 4. Save `plan-<n>.md` with the plan text and the Slack ts of that message.
 
 ### Amend
