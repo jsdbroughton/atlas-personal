@@ -55,7 +55,8 @@ Work needs one repo. Ask spans repos, or nobody can say what done looks like: po
    - ticket: an existing one to claim, or a new one on FEA
    - out of scope
    - how it will be checked
-   - last line: `Plan <n>. Reply @Ulmo go, or tell me what to change.`
+   - agent: the one Jonathon named, else the one you run on; an id from `orca agent installed`
+   - last line: `Plan <n>. Reply @Ulmo go, or tell me what to change (including the agent).`
 4. Save `plan-<n>.md` with the plan text and the Slack ts of that message.
 
 ### Amend
@@ -76,7 +77,7 @@ Work already started: ask whether to pass the change to the running worker (`orc
    - a decision you cannot make: `orchestration ask`, and wait
    - never merge
    - finish with `worker_done`: PR link, checks run and their result, what was not tested
-4. `orca orchestration worker-start --worktree new-child --repo <repo> --name <short-name> --agent claude --spec-file spec-<n>.md`. Save the dispatch ID.
+4. `orca orchestration worker-start --worktree new-child --repo <repo> --name <short-name> --agent <plan's agent> --spec-file spec-<n>.md`. Save the dispatch ID.
 5. Post **Started**.
 
 ### While it runs
