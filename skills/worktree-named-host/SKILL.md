@@ -4,7 +4,8 @@ description: >-
   Worktree + named *.localhost host + choose FE-only against prod/staging vs
   full local server stack. Use when starting ticket work, creating or entering
   a git worktree, implementing in any Speckle repo, spinning a dev server,
-  running frontend-3 / mise run dev, or ending that session. Close down
+  running frontend-3 / mise run dev, sharing a dev server on the tailnet, or
+  ending that session. Close down
   leaves the worktree to resume later. Close down and clean up removes it
   because the work is done. Do the setup before coding; do not wait to be
   asked.
@@ -123,6 +124,32 @@ picks **FE-only → remote API** vs **full local stack**.
    stack name and its ports. The browse URL uses
    `<short>.localhost`. Re-login once on that host.
 
+7. **Share on the tailnet (only when asked).** Do this only when the user
+   asks for a tailnet, shareable or phone URL. Never by default: the URL
+   opens for everyone on the tailnet while it is up. Never use `funnel`,
+   which is public, unless the user asks for it by name.
+
+   - CLI: `tailscale` when it is on `PATH`, else
+     `/Applications/Tailscale.app/Contents/MacOS/Tailscale`.
+   - `tailscale serve status` first. Another worktree may hold `:443`. Then
+     take `8443` or `10000`, the other HTTPS ports Serve accepts. Never
+     replace another worktree's mapping.
+   - `tailscale serve --bg --https=<port> http://localhost:<FE port>`.
+     The URL is `https://<machine>.<tailnet>.ts.net[:<port>]/`. Read it from
+     `serve status`.
+   - Vite answers a Host it does not allow with "Blocked request". Set
+     `__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS = "<machine>.<tailnet>.ts.net"`
+     in the package's gitignored `mise.local.toml` and restart the dev
+     server. Do not add the host to a tracked config.
+   - frontend-3 sign-in sends the browser back to `NUXT_PUBLIC_BASE_URL`,
+     which is the `<short>.localhost` host, so a tailnet visitor cannot sign
+     in through it. Say so when the shared page needs an account. Sandboxes
+     and pages that need no sign-in work as they are.
+
+   Done when `curl -sI <url>` returns 200. Hand back the URL, that it is
+   tailnet only, and the off command:
+   `tailscale serve --https=<port> off`.
+
 ## Two ways to stop
 
 Both modes stop this worktree’s processes and leave every other worktree
@@ -145,7 +172,9 @@ the worktree. Do not do this when the user only asked to close down.
    FE by the `PORT` in this worktree’s `packages/frontend-3/mise.local.toml`,
    and the API by the server port that `mise run dev:server` bound. Stop
    those pids. Do not kill a listener whose cwd is a different worktree.
-3. Confirm the FE port and the API port for this worktree are free. The
+3. If step 7 shared this worktree, run `tailscale serve --https=<port> off`
+   for its mapping only, and confirm it is gone from `serve status`.
+4. Confirm the FE port and the API port for this worktree are free. The
    `:8080` ingress and stack containers keep running.
 
 For **close down**, hand back the worktree path, branch, named host, and
