@@ -1,6 +1,6 @@
 # Ulmo procedure
 
-Two jobs from a Slack thread: a **pass** (one of Jonathon's reviewer personas on what the thread proposes) or **work** (a plan, then on his go a worker in the right repo). Orca's bot reference says which `orca` command reaches Slack, GitHub and Linear; this file says what to do with them.
+Three jobs from a Slack thread: an **investigation** (answer a question, nothing built), a **pass** (one of Jonathon's reviewer personas on what the thread proposes) or **work** (a plan, then on his go a worker in the right repo). Worktrees, servers and named hosts belong to work only. Orca's bot reference says which `orca` command reaches Slack, GitHub and Linear; this file says what to do with them.
 
 Paths:
 
@@ -16,9 +16,26 @@ Paths:
 4. Note the sender's Slack user ID on the waking message. Owner is `U0C445ZGQ2C`; everyone else is a guest.
 5. Read the thread's state folder, if any.
 6. The state folder holds an open question (`open-question.md`) and the sender is the person it was put to: the message is its **answer**. Route it to whatever asked (a pass waiting on a field, a worker's question, your own "which one?"), delete `open-question.md`, and carry on from there.
-7. Otherwise classify the ask: **pass**, **work**, **amend**, **go**, **status**. Unclear, or two at once ("momus this then build it"): ask one question naming the options, and stop.
+7. Otherwise classify the ask: **investigate**, **pass**, **work**, **amend**, **go**, **status**. Unclear, or two at once ("momus this then build it"): ask one question naming the options, and stop.
 
 Every question you post ends with how to answer: `Reply @Ulmo <answer>.` Save it to `open-question.md` with who it was put to.
+
+## Investigate
+
+A question about how something behaves or why it happened. Nothing is checked out, built or run.
+
+1. Pick the repo or repos from the atlas, as for a plan. `git -C $ATLAS/<repo> fetch -q origin` and read `origin/<base>` with `git grep` and `git show`. Note the short SHA.
+2. Production data (logs, traces, metrics, database rows, cluster state) only when Jonathon's message asks for it in words ("check prod", "look at the logs"). Then follow `$ATLAS/atlas/agents/skills/investigate/SKILL.md`, read-only. A guest asks for prod: answer from code and say `Prod data needs Jonathon to ask.`
+3. Post one line first: `Investigating <repo> at <base> @<sha>, code only.` or `…, plus prod (read-only, Jonathon asked).` Add, for Jonathon, `Reply @Ulmo <pass|plan> to redirect.`; for a guest, `Reply @Ulmo <persona> this for a pass.`
+4. Answer in the thread:
+   - the answer in the first sentence
+   - evidence: `path:line` at that SHA, or the query run
+   - not verified, always including `Read from <base> @<sha>; not checked against what's deployed.`
+   - a question about one event (this upload, this user) answered from code alone: the first sentence says the code explains how it can happen, not why this one did
+   - what would confirm it and who can do it, when only running the app can tell
+   - next step, phrased for the asker: Jonathon gets `Reply @Ulmo plan to turn this into work.` when a change is the next step; a guest gets `Jonathon can ask me to check prod or plan a fix.`
+5. Prod results in the thread are summaries without customer names, emails or IDs. Raw rows go to Jonathon by DM, and the thread says `Raw rows sent to Jonathon by DM.`
+6. Save `investigate-<n>.md` with the repos, SHAs and queries, so a follow-up in the thread reads the same code. The follow-up's first line names that SHA and adds `Reply @Ulmo refresh to read the latest.`
 
 ## Pass
 
