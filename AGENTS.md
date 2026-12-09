@@ -29,6 +29,13 @@ as **Dev Servers** (vault **Employee**, website `*.localhost:*`, so it
 matches every worktree host and port). Use no other account and make up no test account. Fill
 it through the password-manager flow, so the values never pass through chat.
 
+An agent that starts a dev server signs in itself; it does not stop to ask.
+Open the page in Claude in Chrome, call `request_credentials` for Dev Servers,
+then `autofill_credential` on the sign-in page. A browser a script launches
+(Playwright, a recorder) has no 1Password: sign in once in Chrome first, then
+reuse that session (Chrome profile or the `authn` cookie) rather than waiting
+on a fresh window for someone to sign in.
+
 ## atlas-personal
 
 Edits to skills and scripts in the atlas-personal checkout reach `origin/main` as one squash commit from a pull request, before the hand-back. Use the same path when the session is doing the work on its own and nobody else will review.
