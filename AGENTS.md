@@ -21,6 +21,13 @@ them before the hand-back:
   with" line, delete that line and write the body back. Check once more after
   the edit. Leave `Reviewed at` as the last line when the risk check requires it.
 
+## Dev server sign-in
+
+Sign in to a local dev server or a frontend on localhost (`*.localhost`, a
+worktree's named host) with the username and password saved in 1Password
+under **Dev Servers**. Use no other account and make up no test account. Fill
+it through the password-manager flow, so the values never pass through chat.
+
 ## atlas-personal
 
 Edits to skills and scripts in the atlas-personal checkout reach `origin/main` as one squash commit from a pull request, before the hand-back. Use the same path when the session is doing the work on its own and nobody else will review.
