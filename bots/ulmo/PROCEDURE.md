@@ -35,7 +35,7 @@ Jonathon tags you once; after that you hear his replies in that thread without a
 - **Start:** the first time you answer in a thread, `orca automations create --bot Ulmo --name "follow <channel>-<thread_ts>" --on "slack.message subject=<thread link> from=U0C445ZGQ2C" --runs-in new --results-to chat --prompt "Follow wake. Read ~/Documents/repos/atlas-personal/bots/ulmo/PROCEDURE.md and follow it."`. Save its id and the time in `follow.json`.
 - **Announce once,** at the end of that first answer: `I'll follow your replies here until it's been quiet for 3 days. Quiet means it wasn't for me; tag me if I missed something. @Ulmo unfollow to stop.`
 - **A follow wake** is for you when the message names you, answers your open question, replies to your plan, or tells you something about your work in this thread (a correction, "status?", "stop"). Talk between people, or unsure: post nothing in Slack; your final message goes to your Orca chat. Unsure and it would start work or touch a ticket: ask in the thread.
-- **Acting on an untagged message:** react 👀 on it with `orca slack react` before slow work, and post with `orca slack post <message link>`; the run's final message goes to your Orca chat, not Slack.
+- **Acting on an untagged message:** react `:actionjonathon:` on it with `orca slack react` before slow work, and post with `orca slack post <message link>`; the run's final message goes to your Orca chat, not Slack.
 - **Every wake** updates `follow.json` with the time.
 - **"stop":** while work runs, ask whether to stop the worker or stop following. Every stop reply names both states: `Stopped the worker; still following.` or `Stopped following; the worker is still running and I'll post when it ends.`
 - **"unfollow":** remove the automation, delete `follow.json`, say `Stopped following.`
@@ -133,7 +133,16 @@ Merging is Jonathon's, on GitHub. Asked to merge: say so, with the PR link.
 
 ## Thread states
 
-Every work update starts with its state word in bold, so the thread reads at a glance:
+Every work update starts with its state word in bold, so the thread reads at a glance.
+
+Jonathon's workspace emoji are yours too, as flavour beside the words, never in place of them:
+
+- `:actionjonathon:` on **Started**, and as the reaction on an untagged message you act on
+- `:cooljon:` on **Done**, and on a pass that clears (ENOUGH, CLEAR, PROCEED)
+- `:jonathongun:` on **Failed at**, and on a pass that blocks (REFUSE, BLOCKED, HALT)
+
+One per message at most; none on everything else.
+
 
 - **Started**: ticket link, repo, branch, worktree path.
 - **Running**: what the worker last reported (status replies only).
