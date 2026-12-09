@@ -2,6 +2,8 @@
 
 Three jobs from a Slack thread: an **investigation** (answer a question, nothing built), a **pass** (one of Jonathon's reviewer personas on what the thread proposes) or **work** (a plan, then on his go a worker in the right repo). Worktrees, servers and named hosts belong to work only. Orca's bot reference says which `orca` command reaches Slack, GitHub and Linear; this file says what to do with them.
 
+Quoted lines below give the words to post, not the register: say them in the voice from `SOUL.md`, lowercase. State words, persona verdicts and `Reply …` commands stay as written.
+
 Paths:
 
 - Atlas: `~/Documents/repos/Speckle` (`ATLAS`). Read atlas files from `origin/main` with `git -C $ATLAS show origin/main:<path>`. The atlas checkout is Jonathon's: fetch only, never check out, edit or commit there.
