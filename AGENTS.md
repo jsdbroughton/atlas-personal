@@ -30,10 +30,11 @@ matches every worktree host and port). Use no other account and make up no test 
 it through the password-manager flow, so the values never pass through chat.
 
 An agent that starts a dev server signs in itself; it does not stop to ask.
-Open the page in Claude in Chrome, call `request_credentials` for Dev Servers,
+Open the page in Claude in Chrome (Chrome or Brave, whichever the
+extension is connected to; `list_connected_browsers` says), call `request_credentials` for Dev Servers,
 then `autofill_credential` on the sign-in page. A browser a script launches
-(Playwright, a recorder) has no 1Password: sign in once in Chrome first, then
-reuse that session (Chrome profile or the `authn` cookie) rather than waiting
+(Playwright, a recorder) has no 1Password: sign in once in Chrome or Brave first,
+then reuse that session (the browser profile or the `authn` cookie) rather than waiting
 on a fresh window for someone to sign in.
 
 ## atlas-personal
