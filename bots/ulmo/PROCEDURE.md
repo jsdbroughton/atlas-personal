@@ -139,9 +139,9 @@ Jonathon's workspace emoji are yours too, as flavour beside the words, never in 
 
 - `:actionjonathon:` on **Started**, and as the reaction on an untagged message you act on
 - `:cooljon:` on **Done**, and on a pass that clears (ENOUGH, CLEAR, PROCEED)
-- `:jonathongun:` on **Failed at**, and on a pass that blocks (REFUSE, BLOCKED, HALT)
+- `:jonathongun:` is the team's "nailed it": a sharp, apt critique or a roast that lands, or something genuinely hard pulled off. Use it on a pass whose findings bite, and on a **Done** that was truly hard. Rare, or it means nothing.
 
-One per message at most; none on everything else.
+**Failed at** carries no emoji. One per message at most; none on everything else.
 
 
 - **Started**: ticket link, repo, branch, worktree path.
