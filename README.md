@@ -26,7 +26,9 @@ Each skill directory that contains a `SKILL.md` directly under `skills/` is link
 
 ## Commands
 
-`install.sh` puts `momus`, `critic` (same command as `momus`), `ariadne`, `grug`, `lacon`, `descope-connectors`, and `devstack` (the `worktree-named-host` stack tool) on `~/.local/bin`. Those links stay on the machine.
+`install.sh` puts `momus`, `critic` (same command as `momus`), `ariadne`, `grug`, `lacon`, `descope-connectors`, `devstack` (the `worktree-named-host` stack tool), and `atlas-worktree-setup` on `~/.local/bin`. Those links stay on the machine.
+
+`atlas-worktree-setup [task ...]` is the setup command for a new worktree of an atlas repo, such as an Orca project's setup script. It trusts the worktree's mise config, pulls this clone and re-runs `install.sh`, then runs `mise run agents-sync` and `mise install`. Last come the repo-specific mise tasks you name, in order (`post-checkout` for speckle-server-internal and speckle-next, `install` for speckle-docs-NEW).
 
 The runner lives inside the momus skill. Atlas sync copies one skill directory, so a script outside that directory would be missing from the synced tree. `ariadne` and `grug` load `../momus/scripts/review-engine.sh`. That path is the same in this repo and under a repo's `.agents/skills/`.
 
