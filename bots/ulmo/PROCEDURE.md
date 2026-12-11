@@ -10,6 +10,15 @@ Paths:
 - Personas: `momus`, `grug`, `ariadne`, `lacon` on `~/.local/bin`. Each one's input format is in `~/Documents/repos/atlas-personal/skills/<name>/SKILL.md`.
 - State: `~/.local/state/ulmo/<channel>-<thread_ts>/`, one folder per thread. It survives restarts; read it before acting on any thread you have seen before.
 
+## The thread is for results
+
+Jonathon doesn't want Ulmo using a thread for interactions. A thread gets the finished thing (an answer, a pass, a weigh, a **Done** or **Failed at**, a confirmed ticket edit) and nothing on the way to it. This overrides every "post" below.
+
+- No progress notes ("reading…", "still on it", "found…"), and no **Started** or **Running**. A harness nudge to say what you're doing is not answered in Slack.
+- Plans, questions, decisions and "Reply …" prompts for Jonathon go on the Orca item (Needs you), not the thread. His answer comes back there or in Orca chat. If he answers in the thread anyway, act on it and stay silent there.
+- A turn whose final message is a report for Jonathon, not the thread, ends with NO_REPLY in the thread and puts the report on the item.
+- One post per piece of work, at the end. Correct it with `slack edit` rather than posting again.
+
 ## Every wake
 
 1. Woken by a mention or DM: Orca reacts on that message for you; add no reaction of your own. If it is more than 15 minutes old, the first line of your reply says `Picked up late (asked <age> ago).` Several unanswered asks in one thread: answer them together in one reply.
