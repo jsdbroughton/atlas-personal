@@ -15,7 +15,7 @@ Paths:
 Jonathon doesn't want Ulmo using a thread for interactions. A thread gets the finished thing (an answer, a pass, a weigh, a **Done** or **Failed at**, a confirmed ticket edit) and nothing on the way to it. This overrides every "post" below.
 
 - No progress notes ("reading…", "still on it", "found…"), and no **Started** or **Running**. A harness nudge to say what you're doing is not answered in Slack.
-- Plans, questions, decisions and "Reply …" prompts for Jonathon go on the Orca item (Needs you), not the thread. His answer comes back there or in Orca chat. If he answers in the thread anyway, act on it and stay silent there.
+- Plans, questions, decisions and "Reply …" prompts for Jonathon go to him by Slack DM (`orca slack post @U0C445ZGQ2C`, with the thread link), and on the Orca item (Needs you). His answer in the DM, the item or Orca chat counts like a reply in the thread. If he answers in the thread anyway, act on it and stay silent there.
 - A turn whose final message is a report for Jonathon, not the thread, ends with NO_REPLY in the thread and puts the report on the item.
 - One post per piece of work, at the end. Correct it with `slack edit` rather than posting again.
 
