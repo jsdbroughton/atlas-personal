@@ -35,6 +35,13 @@ RCLONE = "rclone/rclone:1"
 AWS = "amazon/aws-cli:2.37.7"
 BUCKET = "speckle-server"
 BEGIN, END = "# devstack:begin", "# devstack:end"
+HERE = Path(__file__).resolve().parent
+TOKENS = STATE / "tokens"
+NODE_FLAGS = [
+    "--experimental-strip-types",
+    "--experimental-transform-types",
+    "--disable-warning=ExperimentalWarning",
+]
 # Values that embed a stack port inside a URL whose host is the developer's choice.
 REPORT = {
     "S3_PUBLIC_ENDPOINT": "s3",
@@ -370,6 +377,13 @@ def read_env(path):
     return dict(re.findall(r'(?m)^([A-Z0-9_]+)\s*=\s*"([^"]*)"', path.read_text()))
 
 
+def block_env(path):
+    """The values devstack itself wrote into a mise file's managed block."""
+    text = path.read_text() if path.is_file() else ""
+    m = re.search(rf"(?ms)^{BEGIN}\n(.*?)^{END}\n", text)
+    return dict(re.findall(r'(?m)^([A-Z0-9_]+)\s*=\s*"([^"]*)"', m[1])) if m else {}
+
+
 def write_env(path, values):
     text = path.read_text() if path.is_file() else "[env]\n"
     if path.is_file():
@@ -499,22 +513,129 @@ def attach(s, co, host):
             "REDIS_URL": f"redis://127.0.0.1:{s['redis']}/1",
         },
     )
-    write_env(
-        fe,
-        {
-            "HOST": "127.0.0.1" if s["name"] == "app" else name,
-            "PORT": str(s["fe"]),
-            "NUXT_PUBLIC_BASE_URL": fe_url,
-            "NUXT_PUBLIC_API_ORIGIN": api_url,
-        },
-    )
+    fe_values = {
+        "HOST": "127.0.0.1" if s["name"] == "app" else name,
+        "PORT": str(s["fe"]),
+        "NUXT_PUBLIC_BASE_URL": fe_url,
+        "NUXT_PUBLIC_API_ORIGIN": api_url,
+    }
+    write_env(fe, fe_values)
     cors(s)
+    if load_config().get("email"):
+        try:
+            write_env(fe, {**fe_values, **signin(s, co, name)})
+        except SystemExit as e:
+            print(f"warning: not signed in automatically: {e}", file=sys.stderr)
     print(
         f"\n{co.root.name} -> stack '{s['name']}'\n"
         f"  browse    {fe_url}\n  api       {api_url}\n"
         f"  postgres  {s['pg']}   valkey {s['redis']}   garage {s['s3']}\n"
         "(Re)start this worktree's dev:server and dev:frontend-3 to pick it up."
     )
+
+
+def load_config():
+    f = STATE / "config.json"
+    return json.loads(f.read_text()) if f.is_file() else {}
+
+
+def save_config(config):
+    STATE.mkdir(parents=True, exist_ok=True)
+    (STATE / "config.json").write_text(json.dumps(config, indent=2) + "\n")
+
+
+def revoke(record):
+    """Revoke a token devstack minted, on the stack it was minted on."""
+    if not re.fullmatch(r"[A-Za-z0-9]{10}", record.get("tokenId", "")):
+        return
+    known = {*BASES, *load_state()}
+    if record.get("stack") not in known:
+        return
+    s = stack(record["stack"])
+    if running(s):
+        sql(s, f"update api_tokens set revoked = true where id = '{record['tokenId']}'")
+
+
+def signin(s, co, host):
+    """Mint the dev account's web-app token for this worktree; return the frontend env."""
+    email = load_config().get("email")
+    if not email:
+        die("no dev account yet: devstack signin --email <address>")
+    server = co.root / "packages/server"
+    if not (server / "esmLoader.js").is_file():
+        die(f"{server} has no esmLoader.js; cannot run the server's token code")
+    p = subprocess.run(
+        [
+            "mise",
+            "exec",
+            "--",
+            "node",
+            *NODE_FLAGS,
+            "--import",
+            "./esmLoader.js",
+            str(HERE / "devstack-mint.ts"),
+            email,
+            f"devstack {host}",
+        ],
+        cwd=server,
+        check=False,
+        capture_output=True,
+        text=True,
+        env={
+            **os.environ,
+            "SPECKLE_CLI": "true",
+            "NODE_ENV": "development",
+            "TSX": "true",
+            "LOG_LEVEL": "error",
+        },
+    )
+    lines = [ln for ln in p.stdout.splitlines() if ln.startswith('{"token"')]
+    if p.returncode or not lines:
+        die(f"minting a token failed: {(p.stderr.strip().splitlines() or ['?'])[-1]}")
+    minted = json.loads(lines[-1])
+    TOKENS.mkdir(parents=True, exist_ok=True)
+    path = TOKENS / f"{host}.json"
+    if path.is_file():
+        revoke(json.loads(path.read_text()))
+    record = {**minted, "stack": s["name"], "host": host, "root": str(co.root)}
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(record, f)
+    fe = co.root / "packages/frontend-3/mise.local.toml"
+    flags = read_env(fe).get("NODE_OPTIONS", "")
+    flags = " ".join(f for f in flags.split() if "devstack-authn" not in f)
+    print(f"{host}: signed in as {email} (stack '{s['name']}')")
+    return {
+        "NODE_OPTIONS": f"{flags} --import={HERE / 'devstack-authn.mjs'}".strip(),
+        "DEVSTACK_AUTHN_FILE": str(path),
+    }
+
+
+def worktree_stack(co):
+    url = read_env(co.root / "packages/server/mise.local.toml").get("POSTGRES_URL", "")
+    port = int(m[1]) if (m := re.search(r":(\d+)/", url)) else 5432
+    known = [stack(n) for n in (*BASES, *load_state())]
+    s = next((s for s in known if s["pg"] == port), None)
+    if not s:
+        die(f"no known stack on postgres port {port}")
+    return s
+
+
+def cmd_signin(a):
+    if a.email:
+        save_config({**load_config(), "email": a.email})
+    co = Checkout()
+    fe = co.root / "packages/frontend-3/mise.local.toml"
+    m = re.match(
+        r"https?://([^/]+?)(:\d+)?/?$", read_env(fe).get("NUXT_PUBLIC_BASE_URL", "")
+    )
+    if not m or not m[1].endswith(".localhost"):
+        die("this worktree has no named host yet: devstack use")
+    s = worktree_stack(co)
+    if not running(s):
+        die(f"'{s['name']}' is not running: devstack up {s['name']}")
+    write_env(fe, {**block_env(fe), **signin(s, co, m[1])})
+    print("(Re)start this worktree's dev:frontend-3 once to load the sign-in preload.")
 
 
 def cmd_up(a):
@@ -619,12 +740,8 @@ def cmd_seed(a):
 
 def cmd_check(a):
     co = Checkout()
-    url = read_env(co.root / "packages/server/mise.local.toml").get("POSTGRES_URL", "")
-    port = int(m[1]) if (m := re.search(r":(\d+)/", url)) else 5432
-    known = [stack(n) for n in (*BASES, *load_state())]
-    s = next((s for s in known if s["pg"] == port), None)
-    if not s:
-        die(f"no known stack on postgres port {port}")
+    s = worktree_stack(co)
+    port = s["pg"]
     wrong_era = "" if s["era"] == co.era else f"  WRONG ERA: this checkout is {co.era}"
     print(f"{co.root.name} -> '{s['name']}' (postgres {port}){wrong_era}")
     db, here = applied(s), local_migrations(co.root)
@@ -669,6 +786,12 @@ def destroy(s):
 
 def prune():
     """Delete forks whose worktree is gone. Base stacks are not in the state file."""
+    for path in TOKENS.glob("*.json") if TOKENS.is_dir() else []:
+        record = json.loads(path.read_text())
+        if not Path(record.get("root", "/nonexistent")).exists():
+            revoke(record)
+            path.unlink()
+            print(f"revoked the sign-in token of {record.get('host')} (worktree gone)")
     for name in list(load_state()):
         s = stack(name)
         if in_use(s):
@@ -760,6 +883,11 @@ def main():
         help="copy the database only; uploaded files will be missing",
     )
     c.set_defaults(fn=cmd_fork)
+    c = sub.add_parser(
+        "signin", help="start this worktree's named host signed in as the dev account"
+    )
+    c.add_argument("--email", help="dev account to use (remembered)")
+    c.set_defaults(fn=cmd_signin)
     c = sub.add_parser("seed", help="fill an empty stack from another")
     c.add_argument("stack")
     c.add_argument("--from", dest="source", required=True)
