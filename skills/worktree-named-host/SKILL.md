@@ -71,7 +71,8 @@ picks **FE-only → remote API** vs **full local stack**.
    | `devstack fork <short>` | copy the base (database and bucket) into a new stack on its own ports and point this worktree at it |
    | `devstack stop <stack>` | stop containers, keep data |
    | `devstack drop <fork> --yes` | delete a fork and its data; ask the user first |
-   | `devstack prune` | delete forks whose worktree is gone |
+   | `devstack prune` | delete forks whose worktree is gone, revoke their sign-in tokens |
+   | `devstack signin [--email <dev account>]` | start this worktree's named host signed in (below) |
 
    | Stack | Postgres | Valkey | Garage | API | FE | Browse |
    | --- | --- | --- | --- | --- | --- | --- |
@@ -86,7 +87,7 @@ picks **FE-only → remote API** vs **full local stack**.
 
    Secrets and tokens are shared by copying: the worktree keeps its seeded
    `mise.local.toml` keys, and a fork's database carries the base's users and
-   access tokens. Sign in once per host.
+   access tokens.
 
    A fork copies the whole bucket. Check Docker disk space first, or pass
    `--no-blobs` when the work needs no existing files. Fill an empty base
@@ -97,6 +98,29 @@ picks **FE-only → remote API** vs **full local stack**.
    config names `speckle2_test` on `5432` for both eras).
 
    Then `mise run dev:server` and `mise run dev:frontend-3`.
+
+   **Signed in from the start.** `devstack use` and `fork` also run
+   `devstack signin` once a dev account is set (`devstack signin --email
+   <address>` the first time; it is remembered in
+   `~/.local/state/devstack/config.json`). It mints a 30-day web-app token for
+   that account through the worktree's own server code, in the worktree's
+   stack database, stores it at `~/.local/state/devstack/tokens/<host>.json`
+   (0600), and revokes the token it replaces. The frontend's `mise.local.toml`
+   gets `NODE_OPTIONS=--import=…/devstack-authn.mjs` and
+   `DEVSTACK_AUTHN_FILE`. That preload gives a page load on the named host
+   with no `authn` cookie the token as `authn`, after checking with the API
+   that the token still works. Loopback requests only, and never over an
+   existing cookie. No password is typed and no agent sets a cookie: an
+   agent just opens the host. A re-mint needs no restart; adding the
+   preload needs one restart of `dev:frontend-3`.
+
+   - To test sign-in, sign-out or another user, open any page with
+     `?devstack-signin=off` (it stays off on that host) and `?devstack-signin=on`
+     to resume.
+   - Not covered: the `app` base behind the `:8080` ingress (requests arrive
+     from nginx, not loopback). Sign in there with 1Password.
+   - A worktree branch whose server lacks `esmLoader.js` or
+     `modules/auth/tests/helpers/tokens.ts` prints a warning and stays signed out.
 
    **FE-only:** set `HOST = "<short>.localhost"` and a free `PORT` (`8300+`)
    in `packages/frontend-3/mise.local.toml`, `NUXT_PUBLIC_BASE_URL =
@@ -122,7 +146,8 @@ picks **FE-only → remote API** vs **full local stack**.
 6. **Hand-back.** Tell the human the browse URL (`http://<short>.localhost:…`),
    the API target (remote host or local stack), and for a local server the
    stack name and its ports. The browse URL uses
-   `<short>.localhost`. Re-login once on that host.
+   `<short>.localhost`. It opens signed in (`devstack signin`); without a dev
+   account set, sign in once on that host.
 
 7. **Share on the tailnet (only when asked).** Do this only when the user
    asks for a tailnet, shareable or phone URL. Never by default: the URL

@@ -23,19 +23,20 @@ them before the hand-back:
 
 ## Dev server sign-in
 
-Sign in to a local dev server or a frontend on localhost (`*.localhost`, a
-worktree's named host) with the username and password saved in 1Password
-as **Dev Servers** (vault **Employee**, website `*.localhost:*`, so it
-matches every worktree host and port). Use no other account and make up no test account. Fill
-it through the password-manager flow, so the values never pass through chat.
+A worktree's named host (`<short>.localhost`) starts signed in as the dev
+account: `devstack use`/`fork` run `devstack signin`, and the frontend dev
+server sets the `authn` cookie for that account on the first page load
+(`worktree-named-host` skill). Agents open the host and work signed in; they
+do not type a password or set a cookie. Use no other account and make up no
+test account. To test sign-in flows, open a page with `?devstack-signin=off`.
 
-An agent that starts a dev server signs in itself; it does not stop to ask.
-Open the page in Claude in Chrome (Chrome or Brave, whichever the
-extension is connected to; `list_connected_browsers` says), call `request_credentials` for Dev Servers,
-then `autofill_credential` on the sign-in page. A browser a script launches
-(Playwright, a recorder) has no 1Password: sign in once in Chrome or Brave first,
-then reuse that session (the browser profile or the `authn` cookie) rather than waiting
-on a fresh window for someone to sign in.
+Where that does not apply (the `app` base behind `:8080`, or before
+`devstack signin --email` has been run once), sign in with the username and
+password saved in 1Password as **Dev Servers** (vault **Employee**), filled
+through the password-manager flow so the values never pass through chat
+(`request_credentials`, then `autofill_credential`, when that tool is
+available). A browser a script launches (Playwright, a recorder) reaches a
+named host signed in the same way.
 
 ## atlas-personal
 
