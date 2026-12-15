@@ -11,6 +11,7 @@ Atlas loads skills from `<atlas-main>/personal/skills/` unless `ATLAS_PERSONAL_D
 - `skills/train-mode/` — a working mode for a poor connection. Say `train mode` before signal goes, `train-mode resume` after a drop, `train-mode send` to send what is queued, `train-mode off` to send it and finish. Trip notes live in `~/.local/state/train-mode/`
 - `skills/descope-connectors/` — switches off unused claude.ai connectors and plugins for the atlas checkout and its worktrees; `connectors-off.txt` and `plugins-off.txt` are the lists
 - `skills/rhino/` — model in Rhino 9 or Grasshopper through the MCP server named `rhino`
+- `skills/send-speckle-mesh/` — publish one triangle mesh to a Speckle project as a bundle version
 - `skills/momus/scripts/review-engine.sh` — runner for `momus`, `ariadne`, and `grug`
 - `agents/<name>.md` — Claude Code sub-agents, linked into `~/.claude/agents` (`code-review-reviewer`)
 - `AGENTS.md` — standing instructions for every harness
