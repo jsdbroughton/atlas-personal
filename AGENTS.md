@@ -52,7 +52,7 @@ Edits to skills and scripts in the atlas-personal checkout reach `origin/main` a
 
 ## Independent Momus Pass
 
-Before relying on a non-trivial implementation plan, diagnosis, or investigation conclusion, send it to Momus as an independent second reasoning path.
+Send a non-trivial implementation plan, diagnosis, or investigation conclusion to Momus before relying on it, and send an approver coloring run or a fix that run already named only when the reader asked for this pass or the change goes past that fix. Where the passes do not run is the rule.
 
 Momus is the `momus` shell command (`critic` is the same command). Pipe it a single block of text containing:
 
@@ -80,10 +80,10 @@ Momus identifies reasoning weaknesses and untested assumptions. He does not inve
 
 ## Independent Ariadne Pass
 
-Send a UI or UX prototype, or any proposed change to how someone uses the product, to Ariadne as an independent second pass on the interaction. Run it at two points:
+Send a UI or UX prototype, or any proposed change to how someone uses the product, to Ariadne as an independent second pass on the interaction, and send an approver coloring run or a fix that run already named only when the reader asked for this pass or the change goes past that fix. Where the passes do not run is the rule. Run it at two points:
 
-1. **On the plan, before any file is edited.** Pipe the flow you intend to build, so friction is found while it is still cheap to change. Do not start editing UI until the verdict is back.
-2. **On the built result, before relying on it.** Pipe the flow as built, including the states, copy and failure paths the edits settled. The first verdict does not cover what the implementation changed.
+1. **On the plan, before any file is edited.** Pipe the flow you intend to build, so friction is found while it is still cheap to change. For ordinary work, do not start editing UI until the verdict is back, and on an approver coloring run or a fix that run already named, start the edit without this pass unless the reader asked for this pass or the change goes past that fix.
+2. **On the built result, before relying on it.** Pipe the flow as built, including the states, copy and failure paths the edits settled. The first verdict does not cover what the implementation changed. The same exception covers this point.
 
 A plan pass does not replace the built pass, and a built pass does not replace the plan pass.
 
@@ -116,7 +116,7 @@ Ariadne names interaction friction and the smallest coherent improvement. It doe
 
 ## Independent Grug Pass
 
-Before relying on a non-trivial code change — a bugfix, feature, refactor, or diff — send it to Grug as an independent second pass on complexity and scope.
+Send a non-trivial bugfix, feature, refactor, or diff to Grug before relying on it, and send an approver coloring run or a fix that run already named only when the reader asked for this pass or the change goes past that fix. Where the passes do not run is the rule.
 
 Grug is the `grug` shell command. Pipe it a single block of text containing:
 
@@ -148,7 +148,7 @@ Grug does not investigate the repository or implement the cut. Correctness is Mo
 
 Call Lacon when the reader asks for the short form, invokes lacon, or asks to cut a draft. One ask covers that reply. Later replies stay on only when they say to leave it on, and stop when they turn it off.
 
-While it is on, write the short reply. The answer is sentence one. Cut any sentence the reader could have written or did not ask for. A file, a diff, or a draft they asked for stays whole. Before sending a draft that is more than a sentence or two, pipe the ask and the draft to the `lacon` shell command and wait for the verdict.
+While it is on, write the short reply. The answer is sentence one. Cut any sentence the reader could have written or did not ask for. A file, a diff, or a draft they asked for stays whole. Before sending a draft that is more than a sentence or two, pipe the ask and the draft to the `lacon` shell command and wait for the verdict, and treat an approver coloring reply or a reply that only reports applying a fix that run already named as not a draft unless the reader asked to cut that reply. Where the passes do not run is the rule.
 
 ```
 lacon <<'EOF_MATERIAL'
@@ -171,11 +171,13 @@ When running the `code-review` fan-out in Claude Code, spawn each axis reviewer 
 
 ## Where the passes do not run
 
-Momus, Ariadne, Grug and Lacon stay out of an `approver` run and the
-`code-review` fan-out it starts. Those are already an independent review of
-someone else's change, and the color rests on the Risk report and the diff
-alone. Do not pipe the color, the ledger, a Risk finding or the review body
-to any of them.
+An approver round does not start Momus, Ariadne, Grug or Lacon on its own.
+
+The coloring run is the approver skill coloring a pull request, including the `code-review` fan-out it starts and the **Fix.** line a finding writes. It colors from the Risk report, the diff and the ledger. On that automatic round, leave the color, the ledger, a Risk finding, a recommended fix and the review body out of these passes.
+
+Applying the fix that finding already named is the same round. Make that change. The next coloring run is the check. On that automatic round, leave the plan, the flow, the diff and the reply for that fix out of these passes.
+
+A later change that goes past the named fix is ordinary work, and these passes apply to it. An explicit ask to run one of the passes still runs it, and that ask may include the material above.
 
 ## How they relate
 

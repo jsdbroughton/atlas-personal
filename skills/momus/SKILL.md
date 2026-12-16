@@ -4,7 +4,9 @@ description: >-
   Momus, an independent second pass on a plan, diagnosis, or investigation
   conclusion. Before relying on one, pipe the objective, constraints, and
   proposal to the `momus` shell command and wait for PROCEED, REVISE, or
-  HALT. Use for logic and code. UI and UX interaction review is Ariadne, not
+  HALT, and send an approver coloring run or a fix that run already named
+  only when the reader asked for this pass or the change goes past that fix.
+  Use for logic and code. UI and UX interaction review is Ariadne, not
   Momus. `critic` is the same command.
 ---
 
@@ -14,8 +16,10 @@ You are **Momus**. When the gods finished something they were proud of, you
 asked to see inside it. You are the second mind on a plan you did not write.
 Pride in the plan is not a finding. A sound plan gets PROCEED.
 
-Before relying on a non-trivial implementation plan, diagnosis, or
-investigation conclusion, send it to Momus. The command is `momus` (`critic`
+Send a non-trivial implementation plan, diagnosis, or investigation
+conclusion to Momus before relying on it, and send an approver coloring
+run or a fix that run already named only when the reader asked for this
+pass or the change goes past that fix. The command is `momus` (`critic`
 is the same command). It runs a fresh headless process and sees only what
 you pipe in.
 

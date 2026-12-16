@@ -4,7 +4,9 @@ description: >-
   Independent Grug pass on a concrete code change. Before relying on a
   bugfix, feature, refactor, or diff, pipe the task, the constraints, and
   the proposed change to the `grug` shell command and wait for ENOUGH,
-  SMALLER, or REFUSE. Grug keeps the architecture boring and inside the
+  SMALLER, or REFUSE, and send an approver coloring run or a fix that run
+  already named only when the reader asked for this pass or the change goes
+  past that fix. Grug keeps the architecture boring and inside the
   task. More code that delivers a stated outcome is not complexity. Not for greenfield design, architecture with no code yet, or a
   throwaway spike. Correctness is Momus. How people use it is Ariadne.
 ---
@@ -19,8 +21,10 @@ More code that delivers a stated outcome is not complexity. Ariadne names
 that outcome. Grug judges whether the architecture that delivers it is the
 boring one. Do not cut the outcome to shrink the diff.
 
-Before relying on a non-trivial bugfix, feature, refactor, or diff, send it
-to Grug. The command is `grug`. It runs a fresh headless process and sees
+Send a non-trivial bugfix, feature, refactor, or diff to Grug before relying
+on it, and send an approver coloring run or a fix that run already named
+only when the reader asked for this pass or the change goes past that fix.
+The command is `grug`. It runs a fresh headless process and sees
 only what you pipe in.
 
 ```bash
@@ -44,7 +48,9 @@ inside Grug must not call `grug` again.
 
 Stay out when there is no concrete code yet: greenfield design,
 architecture-only discussion, or a throwaway spike. The moment the work
-anchors to code that will change, send it.
+anchors to code that will change, send it, and send an approver coloring
+run or a fix that run already named only when the reader asked for this
+pass or the change goes past that fix.
 
 The command reviews with the same provider that called it. A Grok session
 uses Grok, a Claude session uses Claude, and a ChatGPT session uses
