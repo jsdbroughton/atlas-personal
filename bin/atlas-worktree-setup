@@ -8,6 +8,14 @@
 #      post-checkout, install, i
 set -euo pipefail
 
+# Login shells (Orca runs this with `bash -lc`) let macOS path_helper put
+# /usr/bin ahead of the mise shims. `mise run` does not reorder PATH, so
+# python3 is Apple's 3.9, which has no tomllib. The shims have to lead.
+shims="${MISE_DATA_DIR:-$HOME/.local/share/mise}/shims"
+if [[ -d "$shims" ]]; then
+  export PATH="$shims:$PATH"
+fi
+
 say() { printf '\n== %s\n' "$1"; }
 
 say "mise trust"
