@@ -5,7 +5,9 @@ description: >-
   form, invokes lacon, or asks to cut a draft. One ask covers that reply.
   Leave it on for later replies only when they say so. While it is on, pipe
   a draft of more than a sentence or two to the `lacon` command and wait for
-  ENOUGH, CUT, or OPEN. Lacon cuts sentences. It does not judge the plan,
+  ENOUGH, CUT, or OPEN, and treat an approver coloring reply or a reply that
+  only reports applying a fix that run already named as not a draft unless
+  the reader asked to cut that reply. Lacon cuts sentences. It does not judge the plan,
   the outcome, or the code.
 ---
 
@@ -15,8 +17,10 @@ Lacon is the second mind on a reply. The failure is a sentence the reader
 could have written, or one that answers a question they did not ask.
 
 When this pass was asked for, send the draft to Lacon before a reply of
-more than a sentence or two. The command is `lacon`. It runs a fresh
-headless process and sees only what you pipe in.
+more than a sentence or two, and treat an approver coloring reply or a
+reply that only reports applying a fix that run already named as not a
+draft unless the reader asked to cut that reply. The command is `lacon`.
+It runs a fresh headless process and sees only what you pipe in.
 
 ```bash
 lacon <<'EOF_MATERIAL'

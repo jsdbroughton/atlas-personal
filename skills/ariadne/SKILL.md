@@ -7,7 +7,9 @@ description: >-
   built result before relying on a UI or UX prototype or any change to how
   someone uses the product, pipe the user, goal, trigger, constraints, and
   the flow to the `ariadne` shell command and wait for CLEAR, FRICTION, or
-  BLOCKED. Use for journey friction, usability of flows,
+  BLOCKED, and send an approver coloring run or a fix that run already
+  named only when the reader asked for this pass or the change goes past
+  that fix. Use for journey friction, usability of flows,
   "is the next action clear", empty/error/recovery behaviour, and copy that
   guides action. Skip pure visual/brand polish unless it blocks recognition
   of what to do. Independent of Momus (correctness) and Grug (code
@@ -193,9 +195,12 @@ delivering the outcome, not the outcome being larger.
 
 Send a UI or UX prototype, or any idea for changing how someone uses the
 product, to Ariadne at two points: on the plan, before any file is edited, and
-on the built result, before relying on it. The first verdict does not cover
-what the implementation changed, and the second does not replace vetting the
-plan. This is the same kind of pass as `momus` is for a plan or diagnosis.
+on the built result, before relying on it, and send an approver coloring run
+or a fix that run already named only when the reader asked for this pass or
+the change goes past that fix. On that exception, start the edit without this
+pass. The first verdict does not cover what the implementation changed, and
+the second does not replace vetting the plan. This is the same kind of pass
+as `momus` is for a plan or diagnosis.
 The command is `ariadne`. It runs a
 fresh headless process and sees only what you pipe in.
 
