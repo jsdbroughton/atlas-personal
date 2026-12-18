@@ -178,6 +178,7 @@ review_run_one() {
           >"$REVIEW_OUT" 2>"$err" || code=$?
       ;;
     grok)
+      # Without this flag, grok-4.7-build runs these passes at high.
       printf '%s\n' "$MATERIAL" | env \
         -u GROK_SESSION_ID \
         -u GROK_AGENT \
@@ -194,6 +195,7 @@ review_run_one() {
         GROK_CURSOR_HOOKS_ENABLED=false \
         GROK_CURSOR_MCPS_ENABLED=false \
         grok -p -m "$model" \
+          --reasoning-effort medium \
           --system-prompt-override "$prompt" \
           --tools '' \
           --no-subagents \
