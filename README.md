@@ -29,9 +29,11 @@ Each skill directory that contains a `SKILL.md` directly under `skills/` is link
 
 ## Commands
 
-`install.sh` puts `momus`, `critic` (same command as `momus`), `ariadne`, `grug`, `lacon`, `descope-connectors`, `devstack` (the `worktree-named-host` stack tool), and `atlas-worktree-setup` on `~/.local/bin`. Those links stay on the machine.
+`install.sh` puts `momus`, `critic` (same command as `momus`), `ariadne`, `grug`, `lacon`, `descope-connectors`, `devstack` (the `worktree-named-host` stack tool), `atlas-worktree-setup`, and `budget-watch` on `~/.local/bin`. Those links stay on the machine.
 
 `atlas-worktree-setup [task ...]` is the setup command for a new worktree of an atlas repo, such as an Orca project's setup script. It trusts the worktree's mise config, pulls this clone and re-runs `install.sh`, then runs `mise run agents-sync` and `mise install`. Last come the repo-specific mise tasks you name, in order (`post-checkout` for speckle-server-internal and speckle-next, `install` for speckle-docs-NEW).
+
+`budget-watch` reads the Claude, Codex and Grok quota pools, the same ones every session on the machine shares. Install adds a prompt hook to each harness: one entry in `~/.claude/settings.json` and `~/.codex/hooks.json`, and its own `~/.grok/hooks/budget-watch.json`. It backs each file up first, and the existing Orca, Herdr and Logi hooks stay. Codex runs the new hook only after you trust it once with `/hooks` in Codex. The hook warns at warn, writes a handoff file at handoff and switch, and blocks the prompt at 100%. Handoff files land in `~/.local/state/budget-watch/handoffs/`. `budget-watch` alone prints the meters and the next agent by headroom. `python3 tests/budget_watch_test.py` runs the fixture checks. Install also appends the report-only rule in `bots/budget-watch-rule.md` to the Poppins, Wassup and Replies you owe `SOUL.md`.
 
 The runner lives inside the momus skill. Atlas sync copies one skill directory, so a script outside that directory would be missing from the synced tree. `ariadne` and `grug` load `../momus/scripts/review-engine.sh`. That path is the same in this repo and under a repo's `.agents/skills/`.
 

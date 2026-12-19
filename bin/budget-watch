@@ -1,0 +1,789 @@
+#!/usr/bin/env python3
+"""budget-watch: provider quota meter, prompt hooks and handoff files.
+
+Reads the shared Claude, Codex and Grok pools (not one session's context),
+compares them with the warn / handoff / switch lines, and on a prompt hook
+writes a handoff file another agent can pick up without asking.
+
+  budget-watch                    meters, lines and the next agent by headroom
+  budget-watch pick               the next agent only
+  budget-watch hook <agent>       UserPromptSubmit hook (claude, codex, grok)
+  budget-watch grok-stop          Grok Stop hook: delivers a pending notice
+  budget-watch grok-failure       Grok StopFailure hook: records a 402 / limit
+  budget-watch handoff ...        write a handoff file by hand (bots, Ulmo)
+  budget-watch handoffs [--cwd P] list written handoff files, newest last
+
+BUDGET_WATCH_FIXTURE=<file.json> replaces every live read (meters and live
+sessions) for tests, or to force a level in a real harness.
+"""
+
+import argparse
+import concurrent.futures
+import datetime as dt
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import time
+import urllib.parse
+
+AGENTS = ("claude", "codex", "grok")  # also the tie order
+# window -> (warn, handoff, switch, switch floor)
+LINES = {"weekly": (65, 75, 85, 70), "session": (75, 85, 92, 80)}
+WINDOW_NAME = {"weekly": "weekly", "session": "5-hour"}
+STEP = 5  # points off every line per extra live session
+LEVELS = ("ok", "warn", "handoff", "switch", "blocked")
+CACHE_SECONDS = 90
+GROK_LIMIT = re.compile(r"\b402\b|usage balance exhausted|usage limit reached", re.I)
+
+STATE = os.path.expanduser(os.environ.get("BUDGET_WATCH_STATE", "~/.local/state/budget-watch"))
+HANDOFFS = os.path.join(STATE, "handoffs")
+
+
+# ---------- small helpers ----------
+
+def now():
+    return time.time()
+
+
+def iso(ts):
+    return dt.datetime.fromtimestamp(ts, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def human(ts):
+    return dt.datetime.fromtimestamp(ts, dt.timezone.utc).strftime("%a %d %b %H:%M UTC")
+
+
+def run(cmd, cwd=None, timeout=10):
+    try:
+        out = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+        return out.stdout if out.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def write_atomic(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "w") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def append_line(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+    try:
+        os.write(fd, (text.rstrip("\n") + "\n").encode())
+    finally:
+        os.close(fd)
+
+
+def read_json(path, default=None):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def to_seconds(value):
+    """resetsAt arrives as ms (Orca) or ISO text (grok usage)."""
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return value / 1000 if value > 1e11 else float(value)
+    try:
+        return dt.datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+# ---------- reading the pools ----------
+
+def window(raw):
+    if not raw or raw.get("usedPercent") is None:
+        return None
+    return {"used": float(raw["usedPercent"]), "resets": to_seconds(raw.get("resetsAt"))}
+
+
+def read_orca():
+    out = run(["orca", "account", "list", "--json"])
+    try:
+        limits = json.loads(out)["result"]["rateLimits"]
+    except (TypeError, ValueError, KeyError):
+        return {}
+    pools = {}
+    for agent in AGENTS:
+        entry = limits.get(agent) or {}
+        pools[agent] = {w: window(entry.get(w)) for w in ("weekly", "session")}
+    return pools
+
+
+def read_grok_usage():
+    out = run(["grok", "usage", "--json"], timeout=15)
+    try:
+        data = json.loads(out)
+    except (TypeError, ValueError):
+        return None
+    if data.get("usedPercent") is None:
+        return None
+    return {"used": float(data["usedPercent"]), "resets": to_seconds(data.get("resetsAt"))}
+
+
+def read_live():
+    """Agents marked working in `orca worktree ps`, across all workspaces."""
+    out = run(["orca", "worktree", "ps", "--json"])
+    live = {a: 0 for a in AGENTS}
+    sessions = []
+    try:
+        worktrees = json.loads(out)["result"]["worktrees"]
+    except (TypeError, ValueError, KeyError):
+        return live, sessions
+    for wt in worktrees:
+        for agent in wt.get("agents") or []:
+            kind = agent.get("agentType")
+            sessions.append({"agent": kind, "state": agent.get("state"), "path": wt.get("path"),
+                             "address": agent.get("address")})
+            if kind in live and agent.get("state") == "working":
+                live[kind] += 1
+    return live, sessions
+
+
+def grok_exhausted():
+    """A 402 / limit error seen after the last good Grok turn counts as 100%."""
+    mark = read_json(os.path.join(STATE, "grok-exhausted.json"))
+    if not mark:
+        return None
+    ok = read_json(os.path.join(STATE, "grok-ok.json"), {}).get("at", 0)
+    if mark.get("at", 0) <= ok:
+        return None
+    return mark
+
+
+def snapshot(refresh=False):
+    """Meters and live counts: fixture, else a 90-second cache, else live reads."""
+    fixture = os.environ.get("BUDGET_WATCH_FIXTURE")
+    if fixture:
+        data = read_json(fixture)
+        if data is None:
+            sys.exit(f"budget-watch: cannot read fixture {fixture}")
+        pools = {}
+        for agent in AGENTS:
+            raw = (data.get("meters") or {}).get(agent) or {}
+            pools[agent] = {w: window(raw.get(w)) for w in ("weekly", "session")}
+        live = {a: int((data.get("live") or {}).get(a, 0)) for a in AGENTS}
+        snap = {"at": now(), "pools": pools, "live": live, "sessions": data.get("sessions", []),
+                "notes": {}, "fixture": fixture}
+    else:
+        snap = live_snapshot(refresh)
+
+    mark = grok_exhausted()
+    if mark:
+        week = snap["pools"]["grok"].get("weekly") or {"resets": None}
+        snap["pools"]["grok"]["weekly"] = {"used": 100.0, "resets": week.get("resets")}
+        snap["notes"]["grok"] = f"402 / limit error at {iso(mark['at'])}"
+    return snap
+
+
+def live_snapshot(refresh):
+    cache_path = os.path.join(STATE, "meters.json")
+    cached = read_json(cache_path)
+    if cached and not refresh and now() - cached.get("at", 0) < CACHE_SECONDS:
+        return cached
+    with concurrent.futures.ThreadPoolExecutor(3) as pool:
+        f_orca = pool.submit(read_orca)
+        f_grok = pool.submit(read_grok_usage)
+        f_live = pool.submit(read_live)
+        pools, grok_cli, (live, sessions) = f_orca.result(), f_grok.result(), f_live.result()
+    for agent in AGENTS:
+        pools.setdefault(agent, {"weekly": None, "session": None})
+    orca_grok = pools["grok"]["weekly"]
+    if grok_cli and (not orca_grok or grok_cli["used"] >= orca_grok["used"]):
+        pools["grok"]["weekly"] = grok_cli
+    snap = {"at": now(), "pools": pools, "live": live, "sessions": sessions, "notes": {}}
+    write_atomic(cache_path, json.dumps(snap))
+    return snap
+
+
+# ---------- lines, levels, headroom ----------
+
+def lines_for(win, extra):
+    warn, hand, switch, floor = LINES[win]
+    switch = max(floor, switch - STEP * extra)
+    return {"warn": min(switch, warn - STEP * extra),
+            "handoff": min(switch, hand - STEP * extra),
+            "switch": switch}
+
+
+def assess(snap, agent, live=None):
+    """Level of one pool for a session of that agent. live counts this session."""
+    if live is None:
+        live = max(snap["live"].get(agent, 0), 1)
+    extra = max(live - 1, 0)
+    windows = []
+    for win in ("weekly", "session"):
+        w = snap["pools"][agent].get(win)
+        if not w:
+            continue
+        ln = lines_for(win, extra)
+        if w["used"] >= 100:
+            lvl = "blocked"
+        elif w["used"] >= ln["switch"]:
+            lvl = "switch"
+        elif w["used"] >= ln["handoff"]:
+            lvl = "handoff"
+        elif w["used"] >= ln["warn"]:
+            lvl = "warn"
+        else:
+            lvl = "ok"
+        windows.append({"window": win, "used": w["used"], "resets": w["resets"], "lines": ln, "level": lvl})
+    worst = max(windows, key=lambda w: (LEVELS.index(w["level"]), w["used"]), default=None)
+    level = worst["level"] if worst else "ok"
+    known = bool(windows)
+    return {"agent": agent, "level": level if known else "unknown", "live": live,
+            "windows": windows, "worst": worst, "note": snap["notes"].get(agent)}
+
+
+def headroom(snap, agent):
+    """Room left if a pickup joined: the tightest window's switch line minus its use."""
+    live = snap["live"].get(agent, 0) + 1
+    best = None
+    for win in ("weekly", "session"):
+        w = snap["pools"][agent].get(win)
+        if not w:
+            continue
+        line = lines_for(win, live - 1)["switch"]
+        room = line - w["used"]
+        if best is None or room < best["room"]:
+            best = {"room": room, "window": win, "line": line, "used": w["used"], "resets": w["resets"]}
+    if best is None:
+        return {"agent": agent, "room": None, "live": live}
+    return {"agent": agent, "live": live, **best}
+
+
+def pick(snap):
+    rooms = [headroom(snap, a) for a in AGENTS]
+    ranked = [r for r in rooms if r["room"] is not None and r["room"] > 0]
+    ranked.sort(key=lambda r: (-r["room"], AGENTS.index(r["agent"])))
+    choice = ranked[0]["agent"] if ranked else None
+    parts = []
+    for r in rooms:
+        if r["room"] is None:
+            parts.append(f"{r['agent']}: no meter, skipped")
+            continue
+        used = f"{r['used']:g}% {WINDOW_NAME[r['window']]} used"
+        live = f"{r['live']} live with the pickup"
+        if r["room"] > 0:
+            parts.append(f"{r['agent']}: {used}, {live}, line {r['line']}, {r['room']:g} left")
+        else:
+            parts.append(f"{r['agent']}: {used}, {live}, line {r['line']}, no room")
+    why = "; ".join(parts) + (f" -> {choice}" if choice else " -> none")
+    wait = None
+    if not choice:
+        # an agent has room again once every window at or past its line has reset
+        ready = []
+        for agent in AGENTS:
+            extra = snap["live"].get(agent, 0)
+            resets = [w["resets"] for win, w in snap["pools"][agent].items()
+                      if w and w["resets"] and lines_for(win, extra)["switch"] <= w["used"]]
+            if resets:
+                ready.append((max(resets), agent))
+        wait = min(ready) if ready else None
+    return {"next": choice, "why": why, "rooms": rooms, "wait": wait}
+
+
+# ---------- what the session knows ----------
+
+def text_of(content):
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        bits = []
+        for c in content:
+            if isinstance(c, dict) and c.get("type") in ("text", "input_text", "output_text"):
+                bits.append(c.get("text", ""))
+            elif isinstance(c, str):
+                bits.append(c)
+        return "\n".join(b for b in bits if b)
+    return ""
+
+
+def transcript_turns(path):
+    """User and assistant texts from a Claude, Codex or Grok transcript, best effort."""
+    users, assistant = [], None
+    if not path or not os.path.isfile(path):
+        return users, assistant
+    try:
+        with open(path, errors="replace") as f:
+            for raw in f:
+                try:
+                    row = json.loads(raw)
+                except ValueError:
+                    continue
+                kind, payload = row.get("type"), row.get("payload") or {}
+                if kind == "event_msg" and payload.get("type") == "user_message":  # codex
+                    users.append(payload.get("message", ""))
+                elif kind == "event_msg" and payload.get("type") == "agent_message":
+                    assistant = payload.get("message") or assistant
+                elif kind in ("user", "assistant") and isinstance(row.get("message"), dict):  # claude
+                    if row.get("isMeta"):
+                        continue
+                    text = text_of(row["message"].get("content"))
+                    if kind == "user" and text and not text.startswith("<"):
+                        users.append(text)
+                    elif kind == "assistant" and text:
+                        assistant = text
+                elif kind in ("user", "assistant") and "content" in row:  # grok chat_history
+                    text = text_of(row.get("content"))
+                    m = re.search(r"<user_query>\s*(.*?)\s*</user_query>", text, re.S)
+                    text = m.group(1) if m else text
+                    if kind == "user" and text:
+                        users.append(text)
+                    elif kind == "assistant" and text:
+                        assistant = text
+    except OSError:
+        pass
+    return users, assistant
+
+
+def git_facts(cwd):
+    top = (run(["git", "rev-parse", "--show-toplevel"], cwd=cwd) or "").strip()
+    if not top:
+        return None
+    g = lambda *a: (run(["git", *a], cwd=top) or "").strip()
+    remote = g("remote", "get-url", "origin")
+    base_ref = g("symbolic-ref", "--short", "refs/remotes/origin/HEAD") or "origin/main"
+    return {
+        "top": top,
+        "repo": os.path.basename(remote[:-4] if remote.endswith(".git") else remote) or os.path.basename(top),
+        "remote": remote,
+        "branch": g("branch", "--show-current") or "(detached)",
+        "head": g("rev-parse", "--short", "HEAD"),
+        "base": base_ref,
+        "ahead": g("rev-list", "--count", f"{base_ref}..HEAD"),
+        "status": g("status", "--short"),
+        "log": g("log", "--oneline", "-5"),
+    }
+
+
+def orca_handle(agent, cwd, snap):
+    for key in ("ORCA_TERMINAL_HANDLE", "ORCA_AGENT_SESSION_ID", "ORCA_PANE_KEY"):
+        if os.environ.get(key):
+            return f"{key}={os.environ[key]}"
+    for s in snap.get("sessions", []):
+        if s.get("agent") == agent and s.get("path") and cwd and os.path.realpath(s["path"]) == os.path.realpath(cwd):
+            return f"--terminal {s['address']} (from orca worktree ps, {s['state']})"
+    return "none (not started from Orca)"
+
+
+def transcript_location(agent, payload, cwd):
+    path = payload.get("transcript_path") or payload.get("transcriptPath")
+    if path:
+        return path
+    sid = payload.get("session_id") or payload.get("sessionId")
+    if agent == "grok" and sid and cwd:
+        return os.path.expanduser(f"~/.grok/sessions/{urllib.parse.quote(cwd, safe='')}/{sid}/")
+    return "unknown"
+
+
+# ---------- the handoff file ----------
+
+PICKUP_ASK = ("Read {path} and continue the work it describes. The file is the whole brief: "
+              "do not ask for anything it already answers.")
+
+
+def pickup_lines(agent, cwd, path):
+    if not agent:
+        return None, None
+    ask = PICKUP_ASK.format(path=path)
+    terminal = f"cd {shlex.quote(cwd)} && {agent} {shlex.quote(ask)}"
+    orca = (f"orca orchestration worker-start --agent {agent} --worktree path:{shlex.quote(cwd)} "
+            f"--spec-file {shlex.quote(path)}")
+    return terminal, orca
+
+
+def session_state_path(agent, sid):
+    return os.path.join(STATE, "sessions", f"{agent}-{sid}.json")
+
+
+def record_prompt(agent, sid, prompt):
+    path = session_state_path(agent, sid)
+    st = read_json(path, {"prompts": [], "handoff": None})
+    if prompt:
+        st["prompts"].append({"at": iso(now()), "text": prompt})
+        st["prompts"] = st["prompts"][:1] + st["prompts"][1:][-10:]
+    write_atomic(path, json.dumps(st))
+    return st
+
+
+def reading_lines(state, snap, choice):
+    out = []
+    for w in state["windows"]:
+        ln = w["lines"]
+        reset = f", resets {human(w['resets'])}" if w["resets"] else ""
+        out.append(f"- {state['agent']} {WINDOW_NAME[w['window']]}: {w['used']:g}% used; lines with "
+                   f"{state['live']} live session(s): warn {ln['warn']} / handoff {ln['handoff']} / "
+                   f"switch {ln['switch']}; level {w['level']}{reset}")
+    if state.get("note"):
+        out.append(f"- {state['agent']}: {state['note']}")
+    out.append(f"- headroom: {choice['why']}")
+    if choice["wait"]:
+        out.append(f"- no agent has room; earliest: {choice['wait'][1]} at {human(choice['wait'][0])}")
+    out.append(f"- read at {iso(snap['at'])}" + (" from fixture " + snap["fixture"] if snap.get("fixture") else ""))
+    return out
+
+
+def write_handoff(agent, payload, state, snap, choice, prompt, item=None, fill=True):
+    """Create the session's handoff file, or append this prompt to it. Returns its path."""
+    cwd = payload.get("cwd") or os.environ.get("GROK_WORKSPACE_ROOT") or os.getcwd()
+    sid = payload.get("session_id") or payload.get("sessionId") or dt.datetime.now().strftime("%Y%m%d%H%M%S")
+    st = record_prompt(agent, sid, None)
+    git = git_facts(cwd)
+    reading = reading_lines(state, snap, choice)
+
+    if st.get("handoff") and os.path.isfile(st["handoff"]):
+        path = st["handoff"]
+        with open(path, "a") as f:
+            f.write(f"\n### {iso(now())}, level {state['level']}\n\n")
+            if prompt:
+                f.write("Prompt" + (" (blocked, did not start)" if state["level"] == "blocked" else "") + ":\n\n")
+                f.write(fence(prompt) + "\n\n")
+            f.write("\n".join(reading) + "\n")
+        return path
+
+    stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    name = re.sub(r"[^A-Za-z0-9._-]+", "-", (git or {}).get("repo") or os.path.basename(cwd) or "work")
+    path = os.path.join(HANDOFFS, f"{stamp}-{name}-{agent}-{str(sid)[:8]}.md")
+    terminal, orca = pickup_lines(choice["next"], (git or {}).get("top") or cwd, path)
+
+    transcript = transcript_location(agent, payload, cwd)
+    t_users, t_assistant = transcript_turns(transcript if os.path.isfile(str(transcript)) else None)
+    own = [p["text"] for p in st.get("prompts", [])]
+    first = own[0] if own else (t_users[0] if t_users else None)
+    later = [p for p in (own[1:] if own else t_users[1:]) if p != prompt][-5:]
+    last_said = payload.get("last_assistant_message") or payload.get("lastAssistantMessage") or t_assistant
+
+    placeholder = ("_Not filled: the session was stopped before it could write this. "
+                   "Work it out from the last reply below, the git state above and the transcript._"
+                   if not fill else
+                   "_The session fills this in before it ends the reply. If this line is still here, "
+                   "work it out from the last reply below, the git state above and the transcript._")
+    title = (first or prompt or "work in progress").strip().splitlines()[0][:80]
+    lines = [
+        "---",
+        'artifact_contract: "ce-handoff/v1"',
+        f'created_at: "{iso(now())}"',
+        f"title: {json.dumps('Handoff: ' + title)}",
+        "summary: " + json.dumps(f"{agent} pool at {state['level']}; next agent "
+                                  + (choice["next"] or "none, wait for a reset")),
+        f"cwd: {json.dumps(cwd)}",
+    ]
+    if git:
+        lines += [f"repository: {json.dumps(git['remote'])}", f"branch: {json.dumps(git['branch'])}",
+                  f"head: {json.dumps(git['head'])}", f"worktree_path: {json.dumps(git['top'])}"]
+    lines += [f"next_agent: {json.dumps(choice['next'])}", f"level: {json.dumps(state['level'])}",
+              f"orca_item: {json.dumps(item)}", "---", "",
+              f"# Handoff: {title}", "",
+              "Written by budget-watch because the "
+              f"{agent} pool reached {state['level']}. A fresh agent on any provider continues from this file "
+              "without asking: everything known is below.", "",
+              "## Pick up", ""]
+    if terminal:
+        lines += ["In a terminal:", "", fence(terminal, "sh"), "", "From Orca (Ulmo):", "", fence(orca, "sh"), ""]
+    else:
+        lines += [f"No agent has room now. Wait for the earliest reset"
+                  + (f": {choice['wait'][1]} at {human(choice['wait'][0])}." if choice["wait"] else "."), ""]
+    lines += ["## What the person asked", "", "First ask in this session, verbatim:", "",
+              fence(first or "(not recorded)"), ""]
+    if later:
+        lines += ["Later prompts, verbatim, oldest first:", ""]
+        for p in later:
+            lines += [fence(p), ""]
+    if prompt and prompt != first:
+        lines += [("The prompt that tripped the meter (blocked, it did not start):" if state["level"] == "blocked"
+                   else "The prompt that tripped the meter (it ran):"), "", fence(prompt), ""]
+    lines += ["## Where the work is", ""]
+    if git:
+        lines += [f"- repo: {git['repo']} ({git['remote'] or 'no origin'})",
+                  f"- worktree: `{git['top']}`",
+                  f"- branch: `{git['branch']}` at `{git['head']}`"
+                  + (f", {git['ahead']} commit(s) ahead of `{git['base']}`" if git["ahead"] else ""),
+                  "", "Uncommitted files:", "", fence(git["status"] or "(none)"), "",
+                  "Last commits:", "", fence(git["log"] or "(none)"), ""]
+    else:
+        lines += [f"- workspace: `{cwd}` (not a git checkout)", ""]
+    lines += ["## What is done", "", placeholder, "",
+              "## What is next", "", placeholder, "",
+              "## Open questions", "", placeholder, "",
+              "## Last used session", "",
+              f"- agent: {agent}",
+              f"- session id: {sid}",
+              f"- transcript: `{transcript}`",
+              f"- workspace: `{cwd}`",
+              f"- Orca terminal: {orca_handle(agent, cwd, snap)}",
+              "", "Its last reply:", "", fence((last_said or "(none recorded)")[:4000]), "",
+              "## Why this handoff", ""] + reading + [
+              "", "## Orca item", "", item or "None known to the hook. Ulmo names it on the item when it starts the pickup.",
+              "", "## Prompts since this handoff", ""]
+    write_atomic(path, "\n".join(lines) + "\n")
+    st = read_json(session_state_path(agent, sid), {"prompts": []})
+    st["handoff"] = path
+    write_atomic(session_state_path(agent, sid), json.dumps(st))
+    append_line(os.path.join(HANDOFFS, "index.jsonl"), json.dumps({
+        "at": iso(now()), "path": path, "agent": agent, "session": sid, "cwd": (git or {}).get("top") or cwd,
+        "level": state["level"], "next": choice["next"], "item": item}))
+    return path
+
+
+def fence(text, lang=""):
+    text = str(text)
+    ticks = "```"
+    while ticks in text:
+        ticks += "`"
+    return f"{ticks}{lang}\n{text}\n{ticks}"
+
+
+# ---------- notices ----------
+
+def headline(state):
+    w = state["worst"]
+    if not w:
+        return f"{state['agent']} has no meter reading"
+    ln = w["lines"]
+    s = (f"{state['agent']} {WINDOW_NAME[w['window']]} {w['used']:g}% used, "
+         f"{state['live']} live session(s): warn {ln['warn']} / handoff {ln['handoff']} / switch {ln['switch']}")
+    if state.get("note"):
+        s += f" ({state['note']})"
+    return s
+
+
+def next_line(choice, cwd, path):
+    if choice["next"]:
+        terminal, _ = pickup_lines(choice["next"], cwd, path)
+        return f"Next agent: {choice['next']} ({choice['why']}). Pick up with: {terminal}"
+    wait = choice["wait"]
+    when = f" Earliest reset: {wait[1]} at {human(wait[0])}." if wait else ""
+    return f"No agent has room ({choice['why']}). Wait for a reset.{when}"
+
+
+def blocked_notice(state, choice, cwd, path):
+    w = state["worst"]
+    reset = f" Resets {human(w['resets'])}." if w and w.get("resets") else ""
+    return (f"budget-watch: {state['agent']} is at 100% ({headline(state)}).{reset} This prompt did not start. "
+            f"It is saved in the handoff file {path}. " + next_line(choice, cwd, path))
+
+
+def context_notice(state, choice, cwd, path):
+    if state["level"] == "warn":
+        return (f"budget-watch: {state['agent']} pool at warn ({headline(state)}). "
+                "Do the prompt as normal and end your reply with one line saying so.")
+    return (f"budget-watch: {state['agent']} pool at {state['level']} ({headline(state)}). "
+            f"Handoff file: {path}. Do the prompt as normal"
+            + ("; finish the current step rather than starting long new work" if state["level"] == "switch" else "")
+            + ". Before you end your reply, edit that file: replace the placeholder under 'What is done', "
+            "'What is next' and 'Open questions' with what you know now, so a fresh agent on another provider "
+            "can continue without asking. Then end your reply with this notice: "
+            f"\"{state['agent']} at {state['level']}; handoff written to {path}. {next_line(choice, cwd, path)}\"")
+
+
+# ---------- hooks ----------
+
+def read_payload():
+    try:
+        raw = sys.stdin.read()
+        return json.loads(raw) if raw.strip() else {}
+    except ValueError:
+        return {}
+
+
+def cmd_hook(agent, item=None):
+    # Grok also scans ~/.claude/settings.json; its own file handles Grok.
+    if agent != "grok" and os.environ.get("GROK_HOOK_EVENT"):
+        return 0
+    payload = read_payload()
+    if payload.get("hook_event_name", "UserPromptSubmit") not in ("UserPromptSubmit", "user_prompt_submit"):
+        return 0
+    prompt = payload.get("prompt") or ""
+    cwd = payload.get("cwd") or os.environ.get("GROK_WORKSPACE_ROOT") or os.getcwd()
+    sid = payload.get("session_id") or payload.get("sessionId")
+    try:
+        snap = snapshot()
+    except Exception:  # never stop a prompt because the meter broke
+        return 0
+    state = assess(snap, agent)
+    if sid:
+        record_prompt(agent, sid, prompt)
+    if state["level"] in ("ok", "unknown"):
+        return 0
+    choice = pick(snap)
+    top = (git_facts(cwd) or {}).get("top") or cwd
+    path = None
+    if state["level"] in ("handoff", "switch", "blocked"):
+        path = write_handoff(agent, payload, state, snap, choice, prompt,
+                             item=item or os.environ.get("BUDGET_WATCH_ITEM"),
+                             fill=state["level"] != "blocked")
+    if state["level"] == "blocked":
+        print(json.dumps({"decision": "block", "reason": blocked_notice(state, choice, top, path)}))
+        return 0
+    notice = context_notice(state, choice, top, path)
+    if agent == "grok":
+        # Grok drops an allowing prompt hook's output; the Stop hook delivers it.
+        if sid:
+            write_atomic(os.path.join(STATE, "pending", f"grok-{sid}.txt"), notice)
+        return 0
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": notice}}))
+    return 0
+
+
+def cmd_grok_stop():
+    payload = read_payload()
+    if payload.get("reason") not in (None, "end_turn"):
+        return 0
+    write_atomic(os.path.join(STATE, "grok-ok.json"), json.dumps({"at": now()}))
+    sid = payload.get("session_id") or payload.get("sessionId") or os.environ.get("GROK_SESSION_ID")
+    if not sid or payload.get("stop_hook_active") or payload.get("stopHookActive"):
+        return 0
+    pending = os.path.join(STATE, "pending", f"grok-{sid}.txt")
+    try:
+        with open(pending) as f:
+            notice = f.read()
+        os.remove(pending)
+    except OSError:
+        return 0
+    print(json.dumps({"decision": "block", "reason": notice + " Do only that now: one short addition, no new work."}))
+    return 0
+
+
+def cmd_grok_failure():
+    payload = read_payload()
+    text = " ".join(str(payload.get(k) or "") for k in
+                    ("error", "errorDetails", "error_details", "lastAssistantMessage", "last_assistant_message"))
+    if not GROK_LIMIT.search(text):
+        return 0
+    write_atomic(os.path.join(STATE, "grok-exhausted.json"), json.dumps({"at": now(), "error": text[:500]}))
+    snap = snapshot()
+    state = assess(snap, "grok")
+    sid = payload.get("session_id") or payload.get("sessionId") or os.environ.get("GROK_SESSION_ID")
+    prompts = read_json(session_state_path("grok", sid), {}).get("prompts", []) if sid else []
+    prompt = prompts[-1]["text"] if prompts else None
+    payload = {**payload, "session_id": sid, "cwd": payload.get("cwd") or os.environ.get("GROK_WORKSPACE_ROOT")}
+    write_handoff("grok", payload, state, snap, pick(snap), prompt, fill=False)
+    return 0
+
+
+# ---------- commands for people and bots ----------
+
+def cmd_status(as_json):
+    snap = snapshot(refresh=True)
+    states = {a: assess(snap, a, live=snap["live"].get(a, 0) or 1) for a in AGENTS}
+    choice = pick(snap)
+    if as_json:
+        print(json.dumps({"states": states, "pick": choice, "live": snap["live"]}, indent=1, default=str))
+        return 0
+    for a in AGENTS:
+        st = states[a]
+        print(f"{a}: {st['level']}, {snap['live'].get(a, 0)} working")
+        for w in st["windows"]:
+            ln = w["lines"]
+            reset = f", resets {human(w['resets'])}" if w["resets"] else ""
+            print(f"  {WINDOW_NAME[w['window']]}: {w['used']:g}% (warn {ln['warn']} / handoff {ln['handoff']} / "
+                  f"switch {ln['switch']}){reset}")
+        if st.get("note"):
+            print(f"  {st['note']}")
+    print(f"next: {choice['next'] or 'none'}  ({choice['why']})")
+    if choice["wait"]:
+        print(f"wait: {choice['wait'][1]} at {human(choice['wait'][0])}")
+    return 0
+
+
+def cmd_pick(as_json):
+    choice = pick(snapshot())
+    if as_json:
+        print(json.dumps(choice, default=str))
+    else:
+        print(choice["next"] or "none")
+        print(choice["why"])
+        if choice["wait"]:
+            print(f"wait: {choice['wait'][1]} at {human(choice['wait'][0])}")
+    return 0
+
+
+def cmd_handoff(args):
+    ask = args.ask
+    if args.ask_file:
+        with open(args.ask_file) as f:
+            ask = f.read()
+    snap = snapshot()
+    state = assess(snap, args.agent)
+    if args.level:
+        state["level"] = args.level
+    sid = args.session or "manual-" + dt.datetime.now().strftime("%Y%m%d%H%M%S")
+    payload = {"cwd": os.path.abspath(args.cwd), "session_id": sid, "transcript_path": args.transcript}
+    if ask:
+        record_prompt(args.agent, sid, ask)
+    path = write_handoff(args.agent, payload, state, snap, pick(snap), None, item=args.item, fill=False)
+    print(path)
+    return 0
+
+
+def cmd_handoffs(cwd, since_hours):
+    rows = []
+    try:
+        with open(os.path.join(HANDOFFS, "index.jsonl")) as f:
+            for raw in f:
+                try:
+                    rows.append(json.loads(raw))
+                except ValueError:
+                    pass
+    except OSError:
+        pass
+    cut = now() - since_hours * 3600
+    for r in rows:
+        if cwd and os.path.realpath(r.get("cwd") or "") != os.path.realpath(cwd):
+            continue
+        if to_seconds(r.get("at")) and to_seconds(r["at"]) < cut:
+            continue
+        print(json.dumps(r))
+    return 0
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(prog="budget-watch", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd")
+    p = sub.add_parser("status"); p.add_argument("--json", action="store_true")
+    p = sub.add_parser("pick"); p.add_argument("--json", action="store_true")
+    p = sub.add_parser("hook"); p.add_argument("agent", choices=AGENTS); p.add_argument("--item")
+    sub.add_parser("grok-stop")
+    sub.add_parser("grok-failure")
+    p = sub.add_parser("handoff")
+    p.add_argument("--agent", required=True, choices=AGENTS)
+    p.add_argument("--cwd", default=os.getcwd())
+    p.add_argument("--ask"); p.add_argument("--ask-file")
+    p.add_argument("--session"); p.add_argument("--transcript"); p.add_argument("--item")
+    p.add_argument("--level", choices=LEVELS)
+    p = sub.add_parser("handoffs"); p.add_argument("--cwd"); p.add_argument("--since-hours", type=float, default=72)
+    args = ap.parse_args(argv)
+
+    if args.cmd in (None, "status"):
+        return cmd_status(getattr(args, "json", False))
+    if args.cmd == "pick":
+        return cmd_pick(args.json)
+    if args.cmd == "hook":
+        return cmd_hook(args.agent, args.item)
+    if args.cmd == "grok-stop":
+        return cmd_grok_stop()
+    if args.cmd == "grok-failure":
+        return cmd_grok_failure()
+    if args.cmd == "handoff":
+        return cmd_handoff(args)
+    if args.cmd == "handoffs":
+        return cmd_handoffs(args.cwd, args.since_hours)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
