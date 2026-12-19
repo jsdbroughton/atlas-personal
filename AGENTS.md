@@ -50,6 +50,16 @@ Edits to skills and scripts in the atlas-personal checkout reach `origin/main` a
 
 `main` shows that squash commit and nothing from the branch. Pass the squash subject and body yourself so the message stays free of agent attribution. `main` accepts a pull request only, and squash is the only merge method.
 
+## Budget watch
+
+A prompt hook runs `budget-watch` in Claude, Codex and Grok. It reads the shared Claude, Codex and Grok quota pools, and at the handoff, switch or 100% line it writes a handoff file under `~/.local/state/budget-watch/handoffs/`.
+
+- A budget-watch notice in your context at warn: do the prompt, then end the reply with one line saying so.
+- At handoff or switch, the notice names the handoff file. Do the prompt as normal. Before the reply ends, replace the placeholder under **What is done**, **What is next** and **Open questions** in that file with what you know now. Then end the reply with the notice line it gives. At switch, finish the current step and start no long new work.
+- At 100% the prompt is blocked before it starts, and the person sees the notice.
+- A prompt that points you at a handoff file: read it and continue the work it describes. Do not ask for anything the file already answers. Where a section still holds the placeholder, work it out from the git state, the last reply and the transcript the file names.
+- Never move a live session onto another agent. The pickup is a new session that the person or Ulmo starts.
+
 ## Independent Momus Pass
 
 Send a non-trivial implementation plan, diagnosis, or investigation conclusion to Momus before relying on it, and send an approver coloring run or a fix that run already named only when the reader asked for this pass or the change goes past that fix. Where the passes do not run is the rule.

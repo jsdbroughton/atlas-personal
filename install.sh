@@ -18,6 +18,8 @@ done
 ln -sfn "$repo/skills/momus/momus" "$HOME/.local/bin/critic"
 ln -sfn "$repo/skills/worktree-named-host/devstack" "$HOME/.local/bin/devstack"
 ln -sfn "$repo/bin/atlas-worktree-setup" "$HOME/.local/bin/atlas-worktree-setup"
+chmod +x "$repo/bin/budget-watch"
+ln -sfn "$repo/bin/budget-watch" "$HOME/.local/bin/budget-watch"
 chmod +x "$repo/skills/momus/scripts/review-engine.sh"
 
 # Point a harness's required filename at AGENTS.md. The repo keeps one file.
@@ -111,6 +113,72 @@ else:
     if prefix.strip():
         prefix += "\n"
     file.write_text(prefix + block)
+PY
+
+# budget-watch prompt hooks. Each harness keeps its own hooks; this adds one
+# entry and backs the file up first. Re-running finds the entry and stops.
+python3 - "$HOME/.local/bin/budget-watch" "$repo/bots/budget-watch-rule.md" <<'PY'
+import json, pathlib, shutil, sys, time
+
+bw, rule_file = sys.argv[1], pathlib.Path(sys.argv[2])
+home = pathlib.Path.home()
+stamp = time.strftime("%Y%m%d%H%M%S")
+
+def backup(path):
+    if path.exists():
+        shutil.copy2(path, f"{path}.bak.{stamp}")
+
+def add_prompt_hook(path, entry):
+    if not path.is_file():
+        print(f"install: {path} is absent; no budget-watch hook added there")
+        return False
+    data = json.loads(path.read_text())
+    groups = data.setdefault("hooks", {}).setdefault("UserPromptSubmit", [])
+    if any(bw in h.get("command", "") for g in groups for h in g.get("hooks", [])):
+        return False
+    backup(path)
+    groups.append({"hooks": [entry]})
+    path.write_text(json.dumps(data, indent=2) + "\n")
+    print(f"install: added the budget-watch prompt hook to {path}")
+    return True
+
+add_prompt_hook(home / ".claude/settings.json",
+                {"type": "command", "command": f"{bw} hook claude", "timeout": 30})
+if add_prompt_hook(home / ".codex/hooks.json",
+                   {"type": "command", "command": f"{bw} hook codex", "timeout": 30,
+                    "statusMessage": "Checking provider budget"}):
+    print("install: Codex runs a new hook only once trusted: open codex, run /hooks, trust the budget-watch hook")
+
+grok = home / ".grok/hooks/budget-watch.json"
+grok_hooks = {"hooks": {
+    "UserPromptSubmit": [{"hooks": [{"type": "command", "command": f"{bw} hook grok", "timeout": 30}]}],
+    "Stop": [{"hooks": [{"type": "command", "command": f"{bw} grok-stop", "timeout": 10}]}],
+    "StopFailure": [{"hooks": [{"type": "command", "command": f"{bw} grok-failure", "timeout": 30}]}],
+}}
+text = json.dumps(grok_hooks, indent=2) + "\n"
+if (home / ".grok").is_dir() and (not grok.exists() or grok.read_text() != text):
+    grok.parent.mkdir(parents=True, exist_ok=True)
+    backup(grok)
+    grok.write_text(text)
+    print(f"install: wrote {grok}")
+
+# The report-only home bots get the rule in their own SOUL.md. Ulmo's lives in this repo.
+begin, end = "<!-- budget-watch:begin -->", "<!-- budget-watch:end -->"
+block = f"{begin}\n{rule_file.read_text().strip()}\n{end}\n"
+for name in ("poppins", "wassup", "replies-you-owe"):
+    soul = home / ".orca/bots" / name / "SOUL.md"
+    if not soul.is_file() or soul.is_symlink():
+        continue
+    text = soul.read_text()
+    if begin in text and end in text:
+        pre, _, rest = text.partition(begin)
+        new = pre + block + rest.partition(end)[2].lstrip("\n")
+    else:
+        new = text.rstrip("\n") + "\n\n" + block
+    if new != text:
+        backup(soul)
+        soul.write_text(new)
+        print(f"install: budget-watch rule in {soul}")
 PY
 
 if [[ -n "$atlas_main" ]]; then

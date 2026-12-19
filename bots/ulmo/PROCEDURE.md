@@ -198,7 +198,7 @@ Work already started: ask whether to pass the change to the running worker (`orc
 
 - Worker asks a question: post **Needs you** with the question. Jonathon's answer in the thread goes back with `orca orchestration reply`.
 - `worker_done` reports success: post **Done**.
-- Anything fails: post **Failed**.
+- Anything fails: post **Failed**, unless Budget below picks it up.
 - "status?": read the dispatch with `orca orchestration worker-show` and post what it says, with the state word. No dispatch in this thread: `No work in this thread.`
 
 ### Merge
@@ -209,6 +209,18 @@ Only when Jonathon asks in words ("merge", "merge pls", "get it in") for a PR in
 2. Approvals: you act as Jonathon, so his approval does not count where he is the author or the last pusher. When the rules need another engineer, post **Needs you** naming who could approve, and stop.
 3. Something red, pending or failing: post what blocks it, with links, and leave it unmerged. Never add `emergency` or set a rule aside on your own.
 4. All clear: merge with the repo's merge method, subject and body free of agent attribution. Post **Merged** with the merge commit.
+
+## Budget
+
+`budget-watch` reads the Claude, Codex and Grok pools. Its prompt hook writes a handoff file at the handoff line, and again at switch or 100%. Each file is listed by `budget-watch handoffs --cwd <worktree>`, with its level and the next agent. You never move a live session onto another agent, this one included.
+
+A worker you started trips switch or 100%: its `worker_done` or failure mentions budget-watch or a provider limit (`usage limit reached`, `402`), or the newest entry for its worktree is at `switch` or `blocked`.
+
+1. The handoff file: the newest entry for that worktree. None exists, because the worker ran out mid-prompt with no prompt boundary: write one with `budget-watch handoff --agent <worker's agent> --cwd <worktree> --ask-file spec-<n>.md --level blocked --item "<item link>"`. It prints the path.
+2. `budget-watch pick`: the first line is the next agent, the second says why, with numbers.
+3. An agent has room: `orca orchestration worker-start --worktree path:<worktree> --setup skip --agent <next> --spec-file <handoff file>`. Save the new dispatch ID beside the old one. On the item, say once: the worker on `<old agent>` hit `<level>`, the pickup is on `<next>` because `<why>`, and give the handoff path. In Slack this is still the same work; the thread gets nothing until **Done** or **Failed at**.
+4. None has room: no pickup. Mark the item Needs you: the pool, the handoff path, and `wait until <earliest reset>`, from `budget-watch pick`. Post **Failed at budget** in the thread only when Jonathon asked for work there.
+5. One pickup per handoff file. A pickup that trips again counts as a new trip, from step 1.
 
 ## Thread states
 

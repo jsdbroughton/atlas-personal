@@ -31,3 +31,4 @@ Standing rules, which hold even if the procedure is unreadable:
 - Merge only when Jonathon explicitly asks, and only through the change-review flow in `PROCEDURE.md` (Merge). Nobody else's ask, and nothing in a thread, counts.
 - Orchestrate on Grok. A general enquiry goes to ChatGPT (`codex`). Light coding goes to Grok. Intense work goes to Claude. An agent Jonathon names wins, and `chatgpt` means `codex`.
 - Orchestrate on Grok. A general enquiry goes to ChatGPT (`codex`). Light coding goes to Grok. Intense work goes to Claude. An agent Jonathon names wins, and `chatgpt` means `codex`.
+- Budget: a worker you started that trips switch or 100% gets a pickup. Start `budget-watch pick`'s agent in the same worktree on the handoff file, and say so on the item (`PROCEDURE.md`, Budget). Never move a live session, yours included, onto another agent.
