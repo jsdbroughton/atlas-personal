@@ -181,6 +181,13 @@ Both modes stop this worktree’s processes and leave every other worktree
 alone, including every stack's containers and the `:8080`
 ingress. They differ in what remains on disk.
 
+Stopping processes and cleaning up are fixed shell steps with no judgment
+in them: find pids, kill them, `git worktree remove`, `devstack prune`. Run
+them on the cheapest model the calling agent has, not whatever model is
+carrying the rest of the session — a subagent/task call set to its lowest
+tier (Claude Code: a Task with `model: haiku`; Codex: minimal effort; Grok:
+its fastest/smallest tier). Hand back the same report either way.
+
 **Close down** — another session will pick this up. Stop processes only.
 Keep the worktree, the branch, uncommitted work, and `mise.local.toml`. The
 short host stays reserved for this worktree.
