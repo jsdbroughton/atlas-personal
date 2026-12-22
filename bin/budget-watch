@@ -47,6 +47,7 @@ GROK_LIMIT = re.compile(r"\b402\b|usage balance exhausted|usage limit reached", 
 
 STATE = os.path.expanduser(os.environ.get("BUDGET_WATCH_STATE", "~/.local/state/budget-watch"))
 HANDOFFS = os.path.join(STATE, "handoffs")
+WEBHOOK_FILE = "~/.config/budget-watch/slack-webhook-url"  # its presence turns the switch / blocked DM on
 
 
 # ---------- small helpers ----------
@@ -673,10 +674,14 @@ def cmd_hook(agent, item=None):
                              item=item or os.environ.get("BUDGET_WATCH_ITEM"),
                              fill=state["level"] != "blocked")
     if state["level"] == "blocked":
-        print(json.dumps({"decision": "block", "reason": blocked_notice(state, choice, top, path)}))
+        print(json.dumps({"decision": "block", "reason": blocked_notice(state, choice, top, path)}), flush=True)
+        if sid:
+            dm_webhook(agent, first_telling(agent, sid, state), snap["at"])
         return 0
-    if sid and not first_telling(agent, sid, state):
+    risen = first_telling(agent, sid, state) if sid else []
+    if sid and not risen:
         return 0  # told this level for this window already; the handoff file still records the prompt
+    dm_webhook(agent, risen, snap["at"])
     notice = context_notice(state, choice, top, path)
     if agent == "grok":
         # Grok drops an allowing prompt hook's output; the Stop hook delivers it.
@@ -688,20 +693,43 @@ def cmd_hook(agent, item=None):
 
 
 def first_telling(agent, sid, state):
-    """True when a window reached a level this session was not yet told about, in this reset cycle."""
+    """Windows that reached a level this session was not yet told about, in this reset cycle."""
     path = session_state_path(agent, sid)
     st = read_json(path, {"prompts": [], "handoff": None})
-    told, rise = [], False
+    told, rise = [], []
     for w in state["windows"]:
         r = w["resets"] or 0
         was = next((t for t in st.get("told") or [] if t["window"] == w["window"]
                     and abs(t["resets"] - r) <= SAME_RESET), {"level": "ok"})
-        rise |= LEVELS.index(w["level"]) > LEVELS.index(was["level"])
+        if LEVELS.index(w["level"]) > LEVELS.index(was["level"]):
+            rise.append(w)
         told.append({"window": w["window"], "resets": r, "level": max(w["level"], was["level"], key=LEVELS.index)})
     if rise:
         st["told"] = told
         write_atomic(path, json.dumps(st))
     return rise
+
+
+def dm_webhook(agent, windows, at):
+    """Best effort: POST each window that just reached switch or blocked to the Slack DM webhook, if set up."""
+    try:
+        with open(os.path.expanduser(WEBHOOK_FILE)) as f:
+            url = f.read().strip()
+    except OSError:
+        return
+    for w in windows:
+        if not url or w["level"] not in ("switch", "blocked"):
+            continue
+        body = {"pool": agent, "period": WINDOW_NAME[w["window"]], "used_percent": w["used"], "level": w["level"],
+                "resets_at": iso(w["resets"]) if w["resets"] else None,
+                "resets": human(w["resets"]) if w["resets"] else None,
+                "resets_in_hours": round((w["resets"] - at) / 3600, 1) if w["resets"] else None}
+        try:  # the URL goes through stdin, never argv or a log
+            subprocess.run(["curl", "-sS", "-o", "/dev/null", "--max-time", "5", "-K", "-",
+                            "-H", "Content-Type: application/json", "--data-binary", json.dumps(body)],
+                           input=f"url = {json.dumps(url)}\n", capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            pass
 
 
 def cmd_grok_stop():
