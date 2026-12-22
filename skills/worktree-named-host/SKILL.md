@@ -217,7 +217,12 @@ whether the tree is dirty. Do not remove anything else.
 After the stop, and only in **close down and clean up**:
 
 1. From the main checkout, `git worktree remove` that path. If it refuses
-   because of uncommitted work, stop and show the status. Do not force it.
+   because of uncommitted work, check the diff first: if the only change is
+   inside AGENTS.md's `<!-- atlas:shared:begin -->` / `<!-- atlas:shared:end -->`
+   block, that is the atlas sync script's own regenerated content, not work
+   from this session — discard it (`git checkout -- AGENTS.md` in the
+   worktree) and retry the remove. For any other uncommitted work, stop and
+   show the status. Do not force it.
    Then, still in the main checkout, run `devstack prune`. It deletes the
    containers and volumes of forks whose worktree is gone, which is part of
    clean up and needs no further question. Base stacks, docker images, and
