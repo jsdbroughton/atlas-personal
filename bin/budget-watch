@@ -21,6 +21,7 @@ sessions) for tests, or to force a level in a real harness.
 import argparse
 import concurrent.futures
 import datetime as dt
+import fcntl
 import json
 import os
 import re
@@ -428,6 +429,7 @@ def transcript_location(agent, payload, cwd):
 
 # ---------- the handoff file ----------
 
+ORCA_RETRY = "Your last turn ended without a written answer"  # Orca's own nudge, not the person's words
 PICKUP_ASK = ("Read {path} and continue the work it describes. The file is the whole brief: "
               "do not ask for anything it already answers.")
 
@@ -485,7 +487,10 @@ def write_handoff(agent, payload, state, snap, choice, prompt, item=None, fill=T
         path = st["handoff"]
         with open(path, "a") as f:
             f.write(f"\n### {iso(now())}, level {state['level']}\n\n")
-            if prompt:
+            if prompt and prompt.startswith(ORCA_RETRY):
+                f.write("Orca's empty-answer retry (Orca's words, not the person's"
+                        + ("; blocked too" if state["level"] == "blocked" else "") + ").\n\n")
+            elif prompt:
                 f.write("Prompt" + (" (blocked, did not start)" if state["level"] == "blocked" else "") + ":\n\n")
                 f.write(fence(prompt) + "\n\n")
             f.write("\n".join(reading) + "\n")
@@ -624,6 +629,62 @@ def blocked_notice(state, choice, cwd, path):
             f"It is saved in the handoff file {path}. " + next_line(choice, cwd, path))
 
 
+def wake_notice(state, choice, cwd, path):
+    """What the person sees in the thread that woke a blocked bot run."""
+    w = state["worst"]
+    pool = f"{state['agent']} {WINDOW_NAME[w['window']]}" if w else state["agent"]
+    reset = f", resets {human(w['resets'])}" if w and w.get("resets") else ""
+    head = (f"Your request did not run: the {pool} pool is at 100%{reset}. Nothing will run it again on its "
+            f"own. (budget-watch blocked this wake before it started.) Your message is saved in the handoff "
+            f"file {path}.")
+    if not choice["next"]:
+        return head + " " + next_line(choice, cwd, path)
+    terminal, _ = pickup_lines(choice["next"], cwd, path)
+    return (f"{head} Ask again after the reset, or continue on {choice['next']} ({choice['why']}):\n"
+            + fence(terminal, "sh"))
+
+
+def post_to_wake_thread(agent, sid, prompt, text):
+    """Post as the bot in the Slack/GitHub/Linear thread that woke this Orca run.
+
+    Orca re-nudges a bot turn that ends with no answer unless something was posted
+    in its thread during the turn, so this both reaches the person and stops that retry.
+    Outside such a run, orca refuses (not_a_cloud_conversation) and nothing is posted.
+    """
+    orca_sid = os.environ.get("ORCA_AGENT_SESSION_ID")
+    if not orca_sid:
+        return "not an Orca session"
+    orca = os.environ.get("BUDGET_WATCH_ORCA") or os.environ.get("ORCA_CLI_COMMAND") or "orca"
+    # A nested run (say a `codex exec` a Claude bot turn started) inherits the Orca
+    # session; only the agent Orca runs there speaks for the wake.
+    shown = run([orca, "agent", "show", orca_sid, "--json"], timeout=8)
+    try:
+        orca_agents = {p.get("agent") for p in json.loads(shown or "{}")["result"]["places"]}
+    except (ValueError, KeyError, TypeError, AttributeError):
+        orca_agents = set()
+    if agent not in orca_agents:
+        return f"not posted (this Orca session runs {', '.join(sorted(filter(None, orca_agents))) or 'unknown'})"
+    st_path = session_state_path(agent, sid or orca_sid)
+    st = read_json(st_path, {})
+    if (prompt or "").startswith(ORCA_RETRY) and st.get("wake_notice_at"):
+        return "already posted for this wake"
+    try:
+        out = subprocess.run([orca, "bot", "reply", "--text", text, "--json"],
+                             capture_output=True, text=True, timeout=8)
+    except subprocess.TimeoutExpired:
+        out = None  # it may still have posted
+    except OSError as e:
+        return f"not posted ({type(e).__name__})"
+    if out is None or out.returncode == 0:
+        write_atomic(st_path, json.dumps({**read_json(st_path, {}), "wake_notice_at": now()}))
+        return "posted in the thread that woke this run" if out else "post timed out; it may have posted"
+    try:
+        code = json.loads(out.stdout)["error"]["code"]
+    except (ValueError, KeyError, TypeError):
+        code = f"exit {out.returncode}"
+    return f"not posted ({code})"
+
+
 def context_notice(state, choice, cwd, path):
     if state["level"] == "warn":
         return (f"budget-watch: {state['agent']} pool at warn ({headline(state)}). "
@@ -662,7 +723,7 @@ def cmd_hook(agent, item=None):
     except Exception:  # never stop a prompt because the meter broke
         return 0
     state = assess(snap, agent)
-    if sid:
+    if sid and not prompt.startswith(ORCA_RETRY):
         record_prompt(agent, sid, prompt)
     if state["level"] in ("ok", "unknown"):
         return 0
@@ -675,6 +736,8 @@ def cmd_hook(agent, item=None):
                              fill=state["level"] != "blocked")
     if state["level"] == "blocked":
         print(json.dumps({"decision": "block", "reason": blocked_notice(state, choice, top, path)}), flush=True)
+        posted = post_to_wake_thread(agent, sid, prompt, wake_notice(state, choice, top, path))
+        append_line(path, f"- wake notice: {posted}")
         if sid:
             dm_webhook(agent, first_telling(agent, sid, state), snap["at"])
         return 0
@@ -710,6 +773,26 @@ def first_telling(agent, sid, state):
     return rise
 
 
+def first_dm(agent, w, at):
+    """Claim the DM for this pool, window, level and reset cycle across every live session.
+    Sessions that reach the same line at once each pass first_telling; only the first DMs."""
+    try:  # the lock is held only to read and write the list, never across the POST
+        os.makedirs(STATE, exist_ok=True)
+        with open(os.path.join(STATE, "dm-sent.lock"), "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            path = os.path.join(STATE, "dm-sent.json")
+            r = w["resets"] or 0
+            sent = [d for d in read_json(path, []) if at - d["at"] < PERIOD_HOURS[d["window"]] * 3600]
+            if any(d["pool"] == agent and d["window"] == w["window"] and d["level"] == w["level"]
+                   and abs(d["resets"] - r) <= SAME_RESET for d in sent):
+                return False
+            write_atomic(path, json.dumps(sent + [{"pool": agent, "window": w["window"], "level": w["level"],
+                                                   "resets": r, "at": at}]))
+            return True
+    except (OSError, ValueError, KeyError, TypeError):
+        return True  # a duplicate DM beats a silent one
+
+
 def dm_webhook(agent, windows, at):
     """Best effort: POST each window that just reached switch or blocked to the Slack DM webhook, if set up."""
     try:
@@ -718,7 +801,7 @@ def dm_webhook(agent, windows, at):
     except OSError:
         return
     for w in windows:
-        if not url or w["level"] not in ("switch", "blocked"):
+        if not url or w["level"] not in ("switch", "blocked") or not first_dm(agent, w, at):
             continue
         body = {"pool": agent, "period": WINDOW_NAME[w["window"]], "used_percent": w["used"], "level": w["level"],
                 "resets_at": iso(w["resets"]) if w["resets"] else None,

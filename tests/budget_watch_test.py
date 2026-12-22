@@ -58,8 +58,9 @@ class BudgetWatch(unittest.TestCase):
         # a temp HOME, so no run reaches a real ~/.config/budget-watch/slack-webhook-url
         e = {**os.environ, "BUDGET_WATCH_FIXTURE": path, "BUDGET_WATCH_STATE": self.state, "HOME": self.home,
              **(env or {})}
-        if not (env or {}).get("GROK_HOOK_EVENT"):
-            e.pop("GROK_HOOK_EVENT", None)
+        for var in ("GROK_HOOK_EVENT", "ORCA_AGENT_SESSION_ID"):
+            if not (env or {}).get(var):
+                e.pop(var, None)
         out = subprocess.run([sys.executable, SCRIPT, *args], input=stdin, capture_output=True, text=True, env=e)
         self.assertEqual(out.returncode, 0, out.stderr)
         return out.stdout
@@ -156,6 +157,68 @@ class BudgetWatch(unittest.TestCase):
         out = self.hook({"meters": meters(claude=100, codex=100, grok=100), "live": {}}, "claude")
         self.assertIn("No agent has room", out["reason"])
         self.assertIn("Earliest reset", out["reason"])
+
+    def fake_orca(self, code=0, runs="claude"):
+        """An orca stand-in: records `bot reply` calls; `agent show` says the session runs `runs`.
+        code 1 answers `bot reply` like a chat with no thread."""
+        log = os.path.join(self.tmp.name, "orca-calls.jsonl")
+        fake = os.path.join(self.tmp.name, "orca")
+        with open(fake, "w") as f:
+            f.write(f"#!{sys.executable}\nimport json, sys\n"
+                    "if sys.argv[1:3] == ['agent', 'show']:\n"
+                    f"    print(json.dumps({{'ok': True, 'result': {{'places': [{{'agent': {runs!r}}}]}}}}))\n"
+                    "    sys.exit(0)\n"
+                    f"open({log!r}, 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n"
+                    + ("print(json.dumps({'ok': False, 'error': {'code': 'not_a_cloud_conversation'}}))\n"
+                       "sys.exit(1)\n" if code else ""))
+        os.chmod(fake, 0o755)
+        calls = lambda: [json.loads(l) for l in read(log).splitlines()] if os.path.exists(log) else []
+        return {"BUDGET_WATCH_ORCA": fake, "ORCA_AGENT_SESSION_ID": "orca-s1"}, calls
+
+    def test_blocked_bot_wake_posts_notice_in_thread(self):
+        env, calls = self.fake_orca(runs="grok")
+        fx = {"meters": meters(grok=100, claude=10), "live": {}}
+        out = self.hook(fx, "grok", "sweep", env=env)
+        self.assertEqual(out["decision"], "block")
+        [args] = calls()
+        self.assertEqual(args[:3], ["bot", "reply", "--text"])
+        text = args[3]
+        for want in ("Your request did not run", "grok weekly pool is at 100%", "resets ", "Nothing will run it",
+                     "handoff file ", "continue on claude", "```sh\ncd "):
+            self.assertIn(want, text)
+        path = text.split("handoff file ")[1].split(". Ask again")[0]
+        self.assertIn("wake notice: posted in the thread that woke this run", read(path))
+        # Orca's retry of the same wake posts nothing more, and is not kept as the person's words
+        self.hook(fx, "grok", "Your last turn ended without a written answer. Write the answer now.", env=env)
+        self.assertEqual(len(calls()), 1)
+        text = read(path)
+        self.assertIn("wake notice: already posted for this wake", text)
+        self.assertIn("Orca's empty-answer retry", text)
+        self.assertNotIn("Write the answer now", text)
+        # a real follow-up from the person gets its own notice
+        self.hook(fx, "grok", "ok, try again", env=env)
+        self.assertEqual(len(calls()), 2)
+
+    def test_blocked_wake_with_no_thread_records_why(self):
+        env, calls = self.fake_orca(code=1)
+        out = self.hook({"meters": meters(claude=100, codex=10), "live": {}}, "claude", env=env)
+        self.assertEqual(len(calls()), 1)
+        path = out["reason"].split("handoff file ")[1].split(". Next")[0]
+        self.assertIn("wake notice: not posted (not_a_cloud_conversation)", read(path))
+
+    def test_nested_run_does_not_post_for_the_wake(self):
+        env, calls = self.fake_orca(runs="claude")  # a Claude bot turn started `codex exec`
+        out = self.hook({"meters": meters(claude=10, codex=100), "live": {}}, "codex", env=env)
+        self.assertEqual(calls(), [])
+        path = out["reason"].split("handoff file ")[1].split(". Next")[0]
+        self.assertIn("wake notice: not posted (this Orca session runs claude)", read(path))
+
+    def test_only_blocked_orca_runs_post(self):
+        env, calls = self.fake_orca()
+        self.hook({"meters": meters(claude=70, codex=10), "live": {"claude": 3}}, "claude", env=env)  # handoff
+        self.hook({"meters": meters(claude=100, codex=10), "live": {}}, "claude",
+                  env={"BUDGET_WATCH_ORCA": env["BUDGET_WATCH_ORCA"]})  # blocked, not in Orca
+        self.assertEqual(calls(), [])
 
     def test_claude_hook_quiet_under_grok(self):
         out = self.hook({"meters": meters(claude=100), "live": {}}, "claude", env={"GROK_HOOK_EVENT": "UserPromptSubmit"})
@@ -286,6 +349,24 @@ class BudgetWatch(unittest.TestCase):
         self.assertEqual((b["pool"], b["period"]), ("claude", "weekly"))
         self.assertRegex(b["resets_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
         self.assertEqual(b["resets_in_hours"], 96)
+
+    def test_sessions_hitting_the_same_line_dm_once(self):
+        bodies = self.webhook(True)
+        for sid in ("a", "b", "c"):
+            self.assertEqual(self.dm(100, sid=sid)["decision"], "block")  # each session is still blocked
+        self.dm(95, sid="d")  # switch is its own level: one DM
+        self.dm(95, sid="e")
+        self.assertEqual([b["level"] for b in bodies], ["blocked", "switch"])
+
+    def test_blocked_bot_wake_posts_in_thread_and_dms_once(self):
+        bodies = self.webhook(True)
+        env, calls = self.fake_orca()
+        now = PAST_RESET + 1000 * H
+        fx = {"now": now, "live": {}, "meters": {"claude": {"weekly": window(100, 96, now)}}}
+        self.assertEqual(self.hook(fx, "claude", env=env)["decision"], "block")
+        self.hook(fx, "claude", "Your last turn ended without a written answer. Write the answer now.", env=env)
+        self.assertEqual(len(calls()), 1)  # one thread notice for the wake
+        self.assertEqual([b["level"] for b in bodies], ["blocked"])  # one DM
 
     def test_warn_and_handoff_do_not_post(self):
         bodies = self.webhook(True)
