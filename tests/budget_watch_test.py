@@ -1,7 +1,9 @@
 """Fixture checks for bin/budget-watch. Run: python3 tests/budget_watch_test.py"""
 
+import http.server
 import json
 import os
+import threading
 import subprocess
 import sys
 import tempfile
@@ -40,6 +42,8 @@ class BudgetWatch(unittest.TestCase):
         self.state = os.path.join(self.tmp.name, "state")
         self.work = os.path.join(self.tmp.name, "work")
         os.makedirs(self.work)
+        self.home = os.path.join(self.tmp.name, "home")
+        os.makedirs(os.path.join(self.home, ".config", "budget-watch"))
         subprocess.run(["git", "init", "-q", "-b", "main", self.work], check=True)
         with open(os.path.join(self.work, "notes.txt"), "w") as f:
             f.write("dirty\n")
@@ -51,7 +55,9 @@ class BudgetWatch(unittest.TestCase):
         path = os.path.join(self.tmp.name, "fixture.json")
         with open(path, "w") as f:
             json.dump({"now": PAST_RESET, **fixture}, f)
-        e = {**os.environ, "BUDGET_WATCH_FIXTURE": path, "BUDGET_WATCH_STATE": self.state, **(env or {})}
+        # a temp HOME, so no run reaches a real ~/.config/budget-watch/slack-webhook-url
+        e = {**os.environ, "BUDGET_WATCH_FIXTURE": path, "BUDGET_WATCH_STATE": self.state, "HOME": self.home,
+             **(env or {})}
         if not (env or {}).get("GROK_HOOK_EVENT"):
             e.pop("GROK_HOOK_EVENT", None)
         out = subprocess.run([sys.executable, SCRIPT, *args], input=stdin, capture_output=True, text=True, env=e)
@@ -247,6 +253,67 @@ class BudgetWatch(unittest.TestCase):
         self.assertIsNone(self.hook(fx(0.1), "claude"))  # resetsAt moved 6 minutes: same window
         self.assertIsNotNone(self.hook(fx(-150), "claude"))  # a different reset: a new cycle
 
+
+    # switch / blocked also POST to the webhook in ~/.config/budget-watch/slack-webhook-url, once per telling
+
+    def webhook(self, url=None):
+        """Writes the temp home's webhook file; with url=True, serves a mock endpoint and returns its bodies."""
+        Hook.bodies = []
+        if url is True:
+            srv = http.server.HTTPServer(("127.0.0.1", 0), Hook)
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            self.addCleanup(srv.server_close)
+            self.addCleanup(srv.shutdown)
+            url = f"http://127.0.0.1:{srv.server_port}/hooks/x"
+        if url:
+            with open(os.path.join(self.home, ".config", "budget-watch", "slack-webhook-url"), "w") as f:
+                f.write(url + "\n")
+        return Hook.bodies
+
+    def dm(self, used, hours_left=96, sid="s1"):
+        now = PAST_RESET + 1000 * H
+        fx = {"now": now, "live": {}, "meters": {"claude": {"weekly": window(used, hours_left, now)}}}
+        return self.hook(fx, "claude", sid=sid)
+
+    def test_switch_and_blocked_post_once_each(self):
+        bodies = self.webhook(True)
+        self.dm(95)
+        self.dm(96)  # same level: no second DM
+        self.assertEqual(self.dm(100)["decision"], "block")
+        self.dm(100)  # still blocked: no second DM
+        self.assertEqual([(b["level"], b["used_percent"]) for b in bodies], [("switch", 95), ("blocked", 100)])
+        b = bodies[0]
+        self.assertEqual((b["pool"], b["period"]), ("claude", "weekly"))
+        self.assertRegex(b["resets_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        self.assertEqual(b["resets_in_hours"], 96)
+
+    def test_warn_and_handoff_do_not_post(self):
+        bodies = self.webhook(True)
+        self.assertIn("at warn", self.dm(70, hours_left=150, sid="w")["hookSpecificOutput"]["additionalContext"])
+        self.assertIn("at handoff", self.dm(85, sid="h")["hookSpecificOutput"]["additionalContext"])
+        self.assertEqual(bodies, [])
+
+    def test_no_file_no_call(self):
+        bodies = self.webhook()
+        self.assertIn("at switch", self.dm(95)["hookSpecificOutput"]["additionalContext"])
+        self.assertEqual(bodies, [])
+
+    def test_unreachable_endpoint_does_not_break_the_hook(self):
+        self.webhook("http://127.0.0.1:9/nothing")
+        self.assertIn("at switch", self.dm(95)["hookSpecificOutput"]["additionalContext"])
+        self.assertEqual(self.dm(100)["decision"], "block")
+
+
+class Hook(http.server.BaseHTTPRequestHandler):
+    bodies = []
+
+    def do_POST(self):
+        Hook.bodies.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+        self.send_response(204)
+        self.end_headers()
+
+    def log_message(self, *a):
+        pass
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)
