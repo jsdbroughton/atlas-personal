@@ -1,19 +1,52 @@
 ---
 name: done
 description: >-
-  Finish a worktree: stop it and remove it. Use when the user types /done,
-  says they're done, finished, or ready to close this worktree out.
+  Finish a worktree, or sweep dead branches across a whole repo. Use when
+  the user types /done, says they're done, finished, or ready to close this
+  worktree out, or asks to clean up merged/dead branches in a repo.
 ---
 
 # done
 
-Load the `worktree-named-host` skill and run its "Two ways to stop"
-procedure in **close down and clean up** mode: stop this worktree's
-processes, then `git worktree remove` and `devstack prune`, on the calling
-agent's cheapest model tier — it's fixed shell work, not something that
-needs this session's full model.
+Both modes are fixed shell work with no judgment in them. Run them on the
+calling agent's cheapest model tier, not whatever model is carrying the
+rest of the session — a subagent/task call set to its lowest tier (Claude
+Code: a Task with `model: haiku`; Codex: minimal effort; Grok: its
+fastest/smallest tier). Pick the mode from where the session is, not from
+how it was asked.
+
+## Worktree scope
+
+The session is inside `<repo>/.worktrees/<name>`. Load the
+`worktree-named-host` skill and run its "Two ways to stop" procedure in
+**close down and clean up** mode: stop this worktree's processes, then
+`git worktree remove` and `devstack prune`.
 
 Always close down and clean up here, never close down alone: the work is
 done and nobody is resuming this worktree. If the tree is dirty or the
 branch has commits not on its upstream, `worktree-named-host` already says
 to stop and show the status rather than force anything.
+
+## Repo scope
+
+The session is at the repo root — the main checkout, not a path under
+`.worktrees/`. Sweep local branches that are dead weight, repo-wide:
+
+1. `git fetch --prune` to drop remote-tracking refs for branches already
+   deleted upstream.
+2. Find the default branch (`origin/HEAD`, falling back to `main` or
+   `master`).
+3. List local branches merged into it (`git branch --merged <default>`),
+   dropping the default branch itself and the branch currently checked out
+   in the main checkout.
+4. Cross-check `git worktree list`: skip any branch checked out by another
+   worktree, merged or not — that worktree owns it, and removing it is that
+   worktree's own close-down, not this sweep.
+5. Delete what's left with `git branch -d` (not `-D`): merged-only, so a
+   branch Git won't fast-forward-confirm as merged is left alone rather than
+   forced.
+6. Report what was deleted, and what was skipped and why (still checked out
+   elsewhere, not merged, or is the default branch).
+
+This never touches worktrees, running processes, or `devstack` state — it's
+a branch-list cleanup only.
