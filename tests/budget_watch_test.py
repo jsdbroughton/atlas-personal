@@ -295,6 +295,62 @@ class BudgetWatch(unittest.TestCase):
     def test_extra_sessions_still_lower_lines(self):
         self.assertEqual(self.level("weekly", 85, 96, live=3)["level"], "switch")  # switch line 80
 
+    # pick by pace: time to reset and burn rate decide room once the average is old enough
+
+    def pick_at(self, live=None, **pools):
+        now = PAST_RESET + 1000 * H
+        m = {a: {win: window(used, left, now) for win, (used, left) in wins.items()} for a, wins in pools.items()}
+        return self.status({"now": now, "meters": m, "live": live or {}})["pick"]
+
+    def room(self, p, agent):
+        return next(r for r in p["rooms"] if r["agent"] == agent)
+
+    def test_past_its_line_with_slow_burn_has_room(self):
+        # claude 80% weekly, 20h to reset, 4 live -> line 75 with the pickup; 0.5%/h lasts the 20h
+        p = self.pick_at(live={"claude": 4}, claude={"weekly": (80, 20)}, codex={"weekly": (100, 20)},
+                         grok={"weekly": (100, 20)})
+        self.assertEqual(p["next"], "claude")
+        self.assertTrue(self.room(p, "claude")["has_room"])
+        self.assertIn("claude: 80% weekly used, 5 live with the pickup, line 75, past it, lasts to its reset "
+                      "at 0.5%/h, room", p["why"])
+
+    def test_fast_burn_under_its_line_has_no_room(self):
+        # codex 40% weekly 30h in: runs dry ~93h before its reset; claude 60% with 24h left lasts
+        p = self.pick_at(claude={"weekly": (60, 24)}, codex={"weekly": (40, 138)}, grok={"weekly": (100, 24)})
+        self.assertEqual(p["next"], "claude")
+        self.assertFalse(self.room(p, "codex")["has_room"])
+        self.assertIn("codex: 40% weekly used, 1 live with the pickup, line 90, 50 left, runs out ~93h before "
+                      "its reset at 1.3%/h, no room", p["why"])
+
+    def test_near_dry_close_to_reset_has_no_room(self):
+        # 5-hour 90% at 3h in: empty in ~20 minutes, 2h before the reset; the line (92) alone said room
+        p = self.pick_at(claude={"session": (90, 2)}, codex={"weekly": (100, 20)}, grok={"weekly": (100, 20)})
+        self.assertIsNone(p["next"])
+        self.assertIn("runs out ~2h before its reset", p["why"])
+
+    def test_early_in_the_window_the_line_decides(self):
+        # 5% weekly 2h in would strand for days at that rate, but 2h is too soon to trust the average
+        p = self.pick_at(claude={"weekly": (100, 20)}, codex={"weekly": (5, 166)}, grok={"weekly": (100, 20)})
+        self.assertEqual(p["next"], "codex")
+        self.assertIn("codex: 5% weekly used, 1 live with the pickup, line 90, 85 left;", p["why"])
+
+    def test_room_under_its_line_ranks_before_room_by_pace(self):
+        # claude has room only by pace (past its line); codex has no reset time, so its line decides
+        now = PAST_RESET + 1000 * H
+        p = self.status({"now": now, "live": {"claude": 4}, "meters": {
+            "claude": {"weekly": window(80, 20, now)}, "codex": {"weekly": {"usedPercent": 50}},
+            "grok": {"weekly": window(100, 20, now)}}})["pick"]
+        self.assertEqual(p["next"], "codex")
+        self.assertTrue(self.room(p, "claude")["has_room"])
+
+    def test_wait_is_the_reset_of_the_window_without_room(self):
+        # claude's weekly lasts but its 5-hour runs dry first; codex and grok are out longer
+        p = self.pick_at(claude={"weekly": (50, 40), "session": (90, 2)}, codex={"weekly": (100, 30)},
+                         grok={"weekly": (100, 50)})
+        self.assertIsNone(p["next"])
+        self.assertEqual(p["wait"][1], "claude")
+        self.assertAlmostEqual(p["wait"][0], PAST_RESET + 1000 * H + 2 * H, delta=1)
+
     # notices once per level and window
 
     def test_notice_once_per_level_then_on_rise(self):
