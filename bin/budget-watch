@@ -38,7 +38,9 @@ PERIOD_HOURS = {"weekly": 168, "session": 5}
 # hours the pool would sit empty before its reset: under the first, warn at most; under the second,
 # handoff at most; longer, switch. None means it lasts to the reset: no notice.
 STRANDED_HOURS = {"weekly": (1, 12), "session": (0.5, 2)}
-LAST_LEFT = 5  # the last 5% is never silent: warn at least
+LAST_LEFT = 5  # the last 5% is never silent: warn at least, and never room for a pickup
+# hours into a window before its average burn can rule a pool out for a pickup; earlier, the lines decide
+PICK_TRUST_HOURS = {"weekly": 24, "session": 1}
 SAME_RESET = 900  # seconds of resetsAt drift still read as the same window
 WINDOW_NAME = {"weekly": "weekly", "session": "5-hour"}
 STEP = 5  # points off every line per extra live session
@@ -285,50 +287,68 @@ def assess(snap, agent, live=None):
             "windows": windows, "worst": worst, "note": snap["notes"].get(agent)}
 
 
+def window_room(win, w, extra, at):
+    """Would a pickup have room in this window? extra counts the live sessions besides the pickup.
+    Past the last 5%: no. With a pace old enough to trust: room while the pool, at its burn so far, would
+    sit empty before its reset for less than the warn tolerance, so a pickup is at most warned, whatever
+    the line says. Otherwise the line alone: room while use is under the switch line."""
+    line = lines_for(win, extra)["switch"]
+    p = pace(win, w, at)
+    if p and PERIOD_HOURS[win] - p["to_reset"] < PICK_TRUST_HOURS[win]:
+        p = None  # too early in the window for the average to rule a pool out
+    if 100 - w["used"] <= LAST_LEFT:
+        room = False
+    elif p:
+        room = p["stranded"] < STRANDED_HOURS[win][0]
+    else:
+        room = w["used"] < line
+    return {"window": win, "used": w["used"], "resets": w["resets"], "line": line,
+            "left": line - w["used"], "pace": p, "has_room": room}
+
+
 def headroom(snap, agent):
-    """Room left if a pickup joined: the tightest window's switch line minus its use."""
+    """Room for a pickup joining this pool: every window must have room. Reports the window that says
+    no, else the one with the fewest points left under its line."""
     live = snap["live"].get(agent, 0) + 1
-    best = None
-    for win in ("weekly", "session"):
-        w = snap["pools"][agent].get(win)
-        if not w:
-            continue
-        line = lines_for(win, live - 1)["switch"]
-        room = line - w["used"]
-        if best is None or room < best["room"]:
-            best = {"room": room, "window": win, "line": line, "used": w["used"], "resets": w["resets"]}
-    if best is None:
-        return {"agent": agent, "room": None, "live": live}
-    return {"agent": agent, "live": live, **best}
+    wins = [window_room(win, w, live - 1, snap["at"]) for win, w in snap["pools"][agent].items() if w]
+    if not wins:
+        return {"agent": agent, "has_room": None, "room": None, "live": live, "windows": []}
+    best = min(wins, key=lambda r: (r["has_room"], r["left"]))
+    return {"agent": agent, "live": live, "room": best["left"], "windows": wins, **best}
+
+
+def room_text(r):
+    used = f"{r['used']:g}% {WINDOW_NAME[r['window']]} used"
+    s = f"{r['agent']}: {used}, {r['live']} live with the pickup, line {r['line']}, "
+    s += f"{r['left']:g} left" if r["left"] > 0 else "past it"
+    p = r["pace"]
+    if 100 - r["used"] <= LAST_LEFT:
+        s += f", last {LAST_LEFT}%"
+    elif p:
+        s += (f", lasts to its reset at {p['rate']:.1f}%/h" if p["stranded"] <= 0 else
+              f", runs out ~{p['stranded']:.0f}h before its reset at {p['rate']:.1f}%/h")
+    if not r["has_room"]:
+        s += ", no room"
+    elif r["left"] <= 0:
+        s += ", room"
+    return s
 
 
 def pick(snap):
     rooms = [headroom(snap, a) for a in AGENTS]
-    ranked = [r for r in rooms if r["room"] is not None and r["room"] > 0]
-    ranked.sort(key=lambda r: (-r["room"], AGENTS.index(r["agent"])))
+    ranked = [r for r in rooms if r["has_room"]]
+    ranked.sort(key=lambda r: (-r["left"], AGENTS.index(r["agent"])))
     choice = ranked[0]["agent"] if ranked else None
-    parts = []
-    for r in rooms:
-        if r["room"] is None:
-            parts.append(f"{r['agent']}: no meter, skipped")
-            continue
-        used = f"{r['used']:g}% {WINDOW_NAME[r['window']]} used"
-        live = f"{r['live']} live with the pickup"
-        if r["room"] > 0:
-            parts.append(f"{r['agent']}: {used}, {live}, line {r['line']}, {r['room']:g} left")
-        else:
-            parts.append(f"{r['agent']}: {used}, {live}, line {r['line']}, no room")
+    parts = [f"{r['agent']}: no meter, skipped" if r["has_room"] is None else room_text(r) for r in rooms]
     why = "; ".join(parts) + (f" -> {choice}" if choice else " -> none")
     wait = None
     if not choice:
-        # an agent has room again once every window at or past its line has reset
+        # an agent surely has room again once every window without room has reset
         ready = []
-        for agent in AGENTS:
-            extra = snap["live"].get(agent, 0)
-            resets = [w["resets"] for win, w in snap["pools"][agent].items()
-                      if w and w["resets"] and lines_for(win, extra)["switch"] <= w["used"]]
+        for r in rooms:
+            resets = [w["resets"] for w in r["windows"] if not w["has_room"] and w["resets"]]
             if resets:
-                ready.append((max(resets), agent))
+                ready.append((max(resets), r["agent"]))
         wait = min(ready) if ready else None
     return {"next": choice, "why": why, "rooms": rooms, "wait": wait}
 
