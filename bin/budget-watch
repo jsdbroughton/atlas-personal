@@ -2,7 +2,8 @@
 """budget-watch: provider quota meter, prompt hooks and handoff files.
 
 Reads the shared Claude, Codex and Grok pools (not one session's context),
-compares them with the warn / handoff / switch lines, and on a prompt hook
+compares them with the warn / handoff / switch lines, caps the level by how long
+the pool would sit empty before its reset at its burn so far, and on a prompt hook
 writes a handoff file another agent can pick up without asking.
 
   budget-watch                    meters, lines and the next agent by headroom
@@ -31,7 +32,13 @@ import urllib.parse
 
 AGENTS = ("claude", "codex", "grok")  # also the tie order
 # window -> (warn, handoff, switch, switch floor)
-LINES = {"weekly": (65, 75, 85, 70), "session": (75, 85, 92, 80)}
+LINES = {"weekly": (65, 80, 90, 75), "session": (75, 85, 92, 80)}
+PERIOD_HOURS = {"weekly": 168, "session": 5}
+# hours the pool would sit empty before its reset: under the first, warn at most; under the second,
+# handoff at most; longer, switch. None means it lasts to the reset: no notice.
+STRANDED_HOURS = {"weekly": (1, 12), "session": (0.5, 2)}
+LAST_LEFT = 5  # the last 5% is never silent: warn at least
+SAME_RESET = 900  # seconds of resetsAt drift still read as the same window
 WINDOW_NAME = {"weekly": "weekly", "session": "5-hour"}
 STEP = 5  # points off every line per extra live session
 LEVELS = ("ok", "warn", "handoff", "switch", "blocked")
@@ -175,8 +182,8 @@ def snapshot(refresh=False):
             raw = (data.get("meters") or {}).get(agent) or {}
             pools[agent] = {w: window(raw.get(w)) for w in ("weekly", "session")}
         live = {a: int((data.get("live") or {}).get(a, 0)) for a in AGENTS}
-        snap = {"at": now(), "pools": pools, "live": live, "sessions": data.get("sessions", []),
-                "notes": {}, "fixture": fixture}
+        snap = {"at": float(data.get("now") or now()), "pools": pools, "live": live,
+                "sessions": data.get("sessions", []), "notes": {}, "fixture": fixture}
     else:
         snap = live_snapshot(refresh)
 
@@ -210,6 +217,31 @@ def live_snapshot(refresh):
 
 # ---------- lines, levels, headroom ----------
 
+def pace(win, w, at):
+    """Burn since the window began, and the hours the pool would sit empty before its reset at that rate.
+    None when there is no reset to measure against (unknown, already passed, or the window just began)."""
+    if not w.get("resets"):
+        return None
+    to_reset = (w["resets"] - at) / 3600
+    elapsed = PERIOD_HOURS[win] - to_reset
+    if to_reset <= 0 or elapsed < 0.25:
+        return None
+    rate = w["used"] / elapsed
+    runway = max(100 - w["used"], 0) / rate if rate > 0 else float("inf")
+    return {"rate": rate, "to_reset": to_reset, "stranded": max(to_reset - runway, 0.0)}
+
+
+def pace_cap(win, w, p):
+    """Highest level the pace allows."""
+    if p is None:
+        return "switch"
+    s, (warn_under, handoff_under) = p["stranded"], STRANDED_HOURS[win]
+    cap = "ok" if s <= 0 else "warn" if s < warn_under else "handoff" if s < handoff_under else "switch"
+    if 100 - w["used"] <= LAST_LEFT:
+        cap = max(cap, "warn", key=LEVELS.index)
+    return cap
+
+
 def lines_for(win, extra):
     warn, hand, switch, floor = LINES[win]
     switch = max(floor, switch - STEP * extra)
@@ -229,6 +261,7 @@ def assess(snap, agent, live=None):
         if not w:
             continue
         ln = lines_for(win, extra)
+        p = pace(win, w, snap["at"])
         if w["used"] >= 100:
             lvl = "blocked"
         elif w["used"] >= ln["switch"]:
@@ -239,7 +272,10 @@ def assess(snap, agent, live=None):
             lvl = "warn"
         else:
             lvl = "ok"
-        windows.append({"window": win, "used": w["used"], "resets": w["resets"], "lines": ln, "level": lvl})
+        if lvl != "blocked":
+            lvl = min(lvl, pace_cap(win, w, p), key=LEVELS.index)
+        windows.append({"window": win, "used": w["used"], "resets": w["resets"], "lines": ln, "level": lvl,
+                        "pace": p})
     worst = max(windows, key=lambda w: (LEVELS.index(w["level"]), w["used"]), default=None)
     level = worst["level"] if worst else "ok"
     known = bool(windows)
@@ -426,7 +462,7 @@ def reading_lines(state, snap, choice):
         reset = f", resets {human(w['resets'])}" if w["resets"] else ""
         out.append(f"- {state['agent']} {WINDOW_NAME[w['window']]}: {w['used']:g}% used; lines with "
                    f"{state['live']} live session(s): warn {ln['warn']} / handoff {ln['handoff']} / "
-                   f"switch {ln['switch']}; level {w['level']}{reset}")
+                   f"switch {ln['switch']}; level {w['level']}{reset}{pace_text(w)}")
     if state.get("note"):
         out.append(f"- {state['agent']}: {state['note']}")
     out.append(f"- headroom: {choice['why']}")
@@ -548,13 +584,24 @@ def fence(text, lang=""):
 
 # ---------- notices ----------
 
+def pace_text(w):
+    p = w.get("pace")
+    if not p or w["used"] >= 100:
+        return ""
+    how = f"burn so far of {p['rate']:.1f}%/h"
+    if p["stranded"] <= 0:
+        return f"; at the {how} it lasts to its reset"
+    return f"; at the {how} it runs out ~{p['stranded']:.0f}h before its reset"
+
+
 def headline(state):
     w = state["worst"]
     if not w:
         return f"{state['agent']} has no meter reading"
     ln = w["lines"]
     s = (f"{state['agent']} {WINDOW_NAME[w['window']]} {w['used']:g}% used, "
-         f"{state['live']} live session(s): warn {ln['warn']} / handoff {ln['handoff']} / switch {ln['switch']}")
+         f"{state['live']} live session(s): warn {ln['warn']} / handoff {ln['handoff']} / switch {ln['switch']}"
+         + pace_text(w))
     if state.get("note"):
         s += f" ({state['note']})"
     return s
@@ -628,6 +675,8 @@ def cmd_hook(agent, item=None):
     if state["level"] == "blocked":
         print(json.dumps({"decision": "block", "reason": blocked_notice(state, choice, top, path)}))
         return 0
+    if sid and not first_telling(agent, sid, state):
+        return 0  # told this level for this window already; the handoff file still records the prompt
     notice = context_notice(state, choice, top, path)
     if agent == "grok":
         # Grok drops an allowing prompt hook's output; the Stop hook delivers it.
@@ -636,6 +685,23 @@ def cmd_hook(agent, item=None):
         return 0
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": notice}}))
     return 0
+
+
+def first_telling(agent, sid, state):
+    """True when a window reached a level this session was not yet told about, in this reset cycle."""
+    path = session_state_path(agent, sid)
+    st = read_json(path, {"prompts": [], "handoff": None})
+    told, rise = [], False
+    for w in state["windows"]:
+        r = w["resets"] or 0
+        was = next((t for t in st.get("told") or [] if t["window"] == w["window"]
+                    and abs(t["resets"] - r) <= SAME_RESET), {"level": "ok"})
+        rise |= LEVELS.index(w["level"]) > LEVELS.index(was["level"])
+        told.append({"window": w["window"], "resets": r, "level": max(w["level"], was["level"], key=LEVELS.index)})
+    if rise:
+        st["told"] = told
+        write_atomic(path, json.dumps(st))
+    return rise
 
 
 def cmd_grok_stop():
@@ -690,7 +756,7 @@ def cmd_status(as_json):
             ln = w["lines"]
             reset = f", resets {human(w['resets'])}" if w["resets"] else ""
             print(f"  {WINDOW_NAME[w['window']]}: {w['used']:g}% (warn {ln['warn']} / handoff {ln['handoff']} / "
-                  f"switch {ln['switch']}){reset}")
+                  f"switch {ln['switch']}){reset}{pace_text(w)}")
         if st.get("note"):
             print(f"  {st['note']}")
     print(f"next: {choice['next'] or 'none'}  ({choice['why']})")
