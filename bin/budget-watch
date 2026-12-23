@@ -173,8 +173,9 @@ def grok_exhausted(week, at):
     ok = read_json(os.path.join(STATE, "grok-ok.json"), {}).get("at", 0)
     if mark.get("at", 0) <= ok:
         return None
-    period = PERIOD_HOURS["weekly"] * 3600
-    window_began = ((week or {}).get("resets") or at) - period  # no reset time: the longest it can last
+    window_began = week.get("resets") or at  # no reset time: count back the longest it can last
+    if window_began >= at:  # else a stale reading: that reset has passed, and a new window began there
+        window_began -= PERIOD_HOURS["weekly"] * 3600
     return mark if mark.get("at", 0) >= window_began else None
 
 
@@ -859,7 +860,7 @@ def cmd_recheck():
         return 0  # nothing to correct: no meter read
     snap = snapshot(refresh=True)
     for agent in AGENTS:
-        over = [d for d in blocked if d["pool"] == agent and 0 < d["resets"] <= snap["at"]]
+        over = [d for d in blocked if d["pool"] == agent and d["resets"] <= snap["at"]]  # 0: no known reset
         state = assess(snap, agent)
         if not over or state["level"] in ("unknown", "switch", "blocked"):
             continue

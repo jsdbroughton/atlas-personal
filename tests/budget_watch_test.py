@@ -259,6 +259,9 @@ class BudgetWatch(unittest.TestCase):
         fresh = window(1, 146, now)  # this window began 22 hours ago
         self.assertEqual(level(47, fresh), "ok")  # hit in the window before
         self.assertEqual(level(21, fresh), "blocked")  # hit in this one
+        stale = window(1, -2, now)  # the meter still shows the window that ended 2 hours ago
+        self.assertEqual(level(3, stale), "ok")
+        self.assertEqual(level(1, stale), "blocked")
         self.assertEqual(level(47, None), "blocked")  # no meter: it can last a week
         self.assertEqual(level(169, None), "unknown")
 
@@ -462,6 +465,20 @@ class BudgetWatch(unittest.TestCase):
         self.recheck(1, 99)
         self.assertEqual([b["level"] for b in bodies], ["blocked", "recovered"])
         self.assertEqual((bodies[1]["pool"], bodies[1]["was"], bodies[1]["used_percent"]), ("claude", "blocked", 1))
+
+    def test_blocked_with_no_reset_time_dms_recovered(self):
+        bodies = self.webhook(True)
+        os.makedirs(self.state)
+        now = PAST_RESET + 1000 * H
+        with open(os.path.join(self.state, "grok-exhausted.json"), "w") as f:
+            json.dump({"at": now - H, "error": "402"}, f)
+        no_meter = {"now": now, "live": {}, "meters": {}}
+        self.assertEqual(self.hook(no_meter, "grok")["decision"], "block")
+        self.bw(no_meter, "recheck")  # still blocked
+        self.bw({"now": now, "live": {}, "meters": {"grok": {"weekly": window(1, 160, now)}}}, "recheck")
+        self.assertEqual([b["level"] for b in bodies], ["blocked"])  # hit in this window
+        self.bw({"now": now, "live": {}, "meters": {"grok": {"weekly": window(1, 168, now)}}}, "recheck")
+        self.assertEqual([(b["pool"], b["level"]) for b in bodies], [("grok", "blocked"), ("grok", "recovered")])
 
     def test_switch_dm_gets_no_recovered(self):
         bodies = self.webhook(True)
