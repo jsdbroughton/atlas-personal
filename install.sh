@@ -162,6 +162,33 @@ if (home / ".grok").is_dir() and (not grok.exists() or grok.read_text() != text)
     grok.write_text(text)
     print(f"install: wrote {grok}")
 
+# An hourly recheck tells Jonathon a blocked pool has reset when no prompt runs around the reset.
+# It is launchd and not an Orca automation, which would spend an agent run on every check.
+if sys.platform == "darwin":
+    import os, plistlib, subprocess
+    label = "com.jonathonbroughton.budget-watch-recheck"
+    job = home / f"Library/LaunchAgents/{label}.plist"
+    path = [home / ".local/bin", home / ".local/share/mise/shims", "/opt/homebrew/bin", "/usr/local/bin",
+            "/usr/bin", "/bin"]
+    plist = plistlib.dumps({
+        "Label": label,
+        "ProgramArguments": [bw, "recheck"],
+        "EnvironmentVariables": {"PATH": ":".join(map(str, path))},
+        "StandardErrorPath": str(home / "Library/Logs/budget-watch-recheck.log"),
+        "StartInterval": 3600,
+        "RunAtLoad": True,
+    })
+    domain = f"gui/{os.getuid()}"
+    loaded = subprocess.run(["launchctl", "print", f"{domain}/{label}"], capture_output=True).returncode == 0
+    if not loaded or not job.exists() or job.read_bytes() != plist:
+        job.parent.mkdir(parents=True, exist_ok=True)
+        job.write_bytes(plist)
+        if loaded:
+            subprocess.run(["launchctl", "bootout", f"{domain}/{label}"], capture_output=True)
+        done = subprocess.run(["launchctl", "bootstrap", domain, str(job)], capture_output=True, text=True)
+        print(f"install: loaded the hourly budget-watch recheck ({job})" if done.returncode == 0
+              else f"install: could not load {job}: {done.stderr.strip()}")
+
 # The report-only home bots get the rule in their own SOUL.md. Ulmo's lives in this repo.
 begin, end = "<!-- budget-watch:begin -->", "<!-- budget-watch:end -->"
 block = f"{begin}\n{rule_file.read_text().strip()}\n{end}\n"

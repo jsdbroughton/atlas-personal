@@ -248,6 +248,20 @@ class BudgetWatch(unittest.TestCase):
         self.bw(fx, "grok-stop", stdin=json.dumps({"session_id": "g3", "reason": "end_turn"}))
         self.assertEqual(self.status(fx)["states"]["grok"]["level"], "ok")
 
+    def test_grok_402_ends_with_its_window(self):
+        os.makedirs(self.state)
+        now = PAST_RESET + 1000 * H
+        def level(marked_hours_ago, grok):
+            with open(os.path.join(self.state, "grok-exhausted.json"), "w") as f:
+                json.dump({"at": now - marked_hours_ago * H, "error": "402"}, f)
+            fx = {"now": now, "meters": {"grok": {"weekly": grok}} if grok else {}, "live": {}}
+            return self.status(fx)["states"]["grok"]["level"]
+        fresh = window(1, 146, now)  # this window began 22 hours ago
+        self.assertEqual(level(47, fresh), "ok")  # hit in the window before
+        self.assertEqual(level(21, fresh), "blocked")  # hit in this one
+        self.assertEqual(level(47, None), "blocked")  # no meter: it can last a week
+        self.assertEqual(level(169, None), "unknown")
+
     # pace: time to reset and burn rate
 
     def level(self, win, used, hours_left, now=PAST_RESET + 1000 * H, live=1):
@@ -429,6 +443,51 @@ class BudgetWatch(unittest.TestCase):
         self.assertIn("at warn", self.dm(70, hours_left=150, sid="w")["hookSpecificOutput"]["additionalContext"])
         self.assertIn("at handoff", self.dm(85, sid="h")["hookSpecificOutput"]["additionalContext"])
         self.assertEqual(bodies, [])
+
+    def recheck(self, used, hours_later):
+        """The blocked DM's window ends 96 hours after it; read the pool some hours after the DM."""
+        now = PAST_RESET + (1000 + hours_later) * H
+        left = 96 - hours_later if hours_later < 96 else 264 - hours_later
+        self.bw({"now": now, "live": {}, "meters": {"claude": {"weekly": window(used, left, now)}}}, "recheck")
+
+    def test_reset_after_blocked_dms_recovered_once(self):
+        bodies = self.webhook(True)
+        self.recheck(1, 97)  # nothing was blocked
+        self.assertEqual(bodies, [])
+        self.dm(100)
+        self.recheck(100, 95)  # not reset yet
+        self.recheck(100, 97)  # reset time passed, the pool is still full
+        self.assertEqual([b["level"] for b in bodies], ["blocked"])
+        self.recheck(1, 98)
+        self.recheck(1, 99)
+        self.assertEqual([b["level"] for b in bodies], ["blocked", "recovered"])
+        self.assertEqual((bodies[1]["pool"], bodies[1]["was"], bodies[1]["used_percent"]), ("claude", "blocked", 1))
+
+    def test_switch_dm_gets_no_recovered(self):
+        bodies = self.webhook(True)
+        self.dm(95)
+        self.recheck(1, 97)
+        self.assertEqual([b["level"] for b in bodies], ["switch"])
+
+    def test_failed_recovered_dm_is_retried(self):
+        bodies = self.webhook(True)
+        self.dm(100)
+        self.webhook("http://127.0.0.1:9/nothing")
+        self.recheck(1, 97)
+        bodies = self.webhook(True)
+        self.recheck(1, 98)
+        self.assertEqual([b["level"] for b in bodies], ["recovered"])
+
+    def test_blocked_dm_is_remembered_past_its_reset(self):
+        bodies = self.webhook(True)
+        now = PAST_RESET + 1000 * H
+        def five_hour(used, left, at, sid):
+            return self.hook({"now": at, "live": {}, "meters": {"claude": {"session": window(used, left, at)}}},
+                             "claude", sid=sid)
+        five_hour(100, 4, now, "a")
+        five_hour(95, 3, now + 6 * H, "b")  # another DM, over 5 hours on, prunes the list
+        self.recheck(1, 7)
+        self.assertEqual([b["level"] for b in bodies], ["blocked", "switch", "recovered"])
 
     def test_no_file_no_call(self):
         bodies = self.webhook()

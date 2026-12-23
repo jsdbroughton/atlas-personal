@@ -11,6 +11,7 @@ writes a handoff file another agent can pick up without asking.
   budget-watch hook <agent>       UserPromptSubmit hook (claude, codex, grok)
   budget-watch grok-stop          Grok Stop hook: delivers a pending notice
   budget-watch grok-failure       Grok StopFailure hook: records a 402 / limit
+  budget-watch recheck            hourly launchd job: DMs once when a pool that was blocked has reset
   budget-watch handoff ...        write a handoff file by hand (bots, Ulmo)
   budget-watch handoffs [--cwd P] list written handoff files, newest last
 
@@ -163,15 +164,18 @@ def read_live():
     return live, sessions
 
 
-def grok_exhausted():
-    """A 402 / limit error seen after the last good Grok turn counts as 100%."""
+def grok_exhausted(week, at):
+    """A 402 / limit error seen after the last good Grok turn counts as 100%, until its weekly window ends.
+    The 100% blocks every Grok prompt, so without that end no good turn could ever clear it."""
     mark = read_json(os.path.join(STATE, "grok-exhausted.json"))
     if not mark:
         return None
     ok = read_json(os.path.join(STATE, "grok-ok.json"), {}).get("at", 0)
     if mark.get("at", 0) <= ok:
         return None
-    return mark
+    period = PERIOD_HOURS["weekly"] * 3600
+    window_began = ((week or {}).get("resets") or at) - period  # no reset time: the longest it can last
+    return mark if mark.get("at", 0) >= window_began else None
 
 
 def snapshot(refresh=False):
@@ -191,9 +195,9 @@ def snapshot(refresh=False):
     else:
         snap = live_snapshot(refresh)
 
-    mark = grok_exhausted()
+    week = snap["pools"]["grok"].get("weekly") or {"resets": None}
+    mark = grok_exhausted(week, snap["at"])
     if mark:
-        week = snap["pools"]["grok"].get("weekly") or {"resets": None}
         snap["pools"]["grok"]["weekly"] = {"used": 100.0, "resets": week.get("resets")}
         snap["notes"]["grok"] = f"402 / limit error at {iso(mark['at'])}"
     return snap
@@ -802,7 +806,9 @@ def first_dm(agent, w, at):
             fcntl.flock(lock, fcntl.LOCK_EX)
             path = os.path.join(STATE, "dm-sent.json")
             r = w["resets"] or 0
-            sent = [d for d in read_json(path, []) if at - d["at"] < PERIOD_HOURS[d["window"]] * 3600]
+            # kept a full period past the reset, so recheck still finds a blocked one after a long sleep
+            sent = [d for d in read_json(path, [])
+                    if at - max(d["at"], d["resets"]) < PERIOD_HOURS[d["window"]] * 3600]
             if any(d["pool"] == agent and d["window"] == w["window"] and d["level"] == w["level"]
                    and abs(d["resets"] - r) <= SAME_RESET for d in sent):
                 return False
@@ -813,26 +819,57 @@ def first_dm(agent, w, at):
         return True  # a duplicate DM beats a silent one
 
 
-def dm_webhook(agent, windows, at):
-    """Best effort: POST each window that just reached switch or blocked to the Slack DM webhook, if set up."""
+def webhook_url():
     try:
         with open(os.path.expanduser(WEBHOOK_FILE)) as f:
-            url = f.read().strip()
+            return f.read().strip()
     except OSError:
-        return
+        return ""
+
+
+def post_dm(url, agent, w, at, level, **more):
+    """POST one window's reading to the Slack DM webhook. True when it was accepted."""
+    body = {"pool": agent, "period": WINDOW_NAME[w["window"]], "used_percent": w["used"], "level": level,
+            "resets_at": iso(w["resets"]) if w["resets"] else None,
+            "resets": human(w["resets"]) if w["resets"] else None,
+            "resets_in_hours": round((w["resets"] - at) / 3600, 1) if w["resets"] else None, **more}
+    try:  # the URL goes through stdin, never argv or a log
+        out = subprocess.run(["curl", "-sSf", "-o", "/dev/null", "--max-time", "5", "-K", "-",
+                              "-H", "Content-Type: application/json", "--data-binary", json.dumps(body)],
+                             input=f"url = {json.dumps(url)}\n", capture_output=True, text=True, timeout=10)
+        return out.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def dm_webhook(agent, windows, at):
+    """Best effort: POST each window that just reached switch or blocked to the Slack DM webhook, if set up."""
+    url = webhook_url()
     for w in windows:
-        if not url or w["level"] not in ("switch", "blocked") or not first_dm(agent, w, at):
+        if url and w["level"] in ("switch", "blocked") and first_dm(agent, w, at):
+            post_dm(url, agent, w, at, w["level"])
+
+
+def cmd_recheck():
+    """One "recovered" DM per pool that was DMed as blocked, has since reset, and can be used again."""
+    path = os.path.join(STATE, "dm-sent.json")
+    url = webhook_url()
+    blocked = [d for d in read_json(path, []) if d["level"] == "blocked"]
+    if not url or not blocked:
+        return 0  # nothing to correct: no meter read
+    snap = snapshot(refresh=True)
+    for agent in AGENTS:
+        over = [d for d in blocked if d["pool"] == agent and 0 < d["resets"] <= snap["at"]]
+        state = assess(snap, agent)
+        if not over or state["level"] in ("unknown", "switch", "blocked"):
             continue
-        body = {"pool": agent, "period": WINDOW_NAME[w["window"]], "used_percent": w["used"], "level": w["level"],
-                "resets_at": iso(w["resets"]) if w["resets"] else None,
-                "resets": human(w["resets"]) if w["resets"] else None,
-                "resets_in_hours": round((w["resets"] - at) / 3600, 1) if w["resets"] else None}
-        try:  # the URL goes through stdin, never argv or a log
-            subprocess.run(["curl", "-sS", "-o", "/dev/null", "--max-time", "5", "-K", "-",
-                            "-H", "Content-Type: application/json", "--data-binary", json.dumps(body)],
-                           input=f"url = {json.dumps(url)}\n", capture_output=True, text=True, timeout=10)
-        except (OSError, subprocess.SubprocessError):
-            pass
+        if not post_dm(url, agent, state["worst"], snap["at"], "recovered", was="blocked"):
+            print(f"budget-watch: the recovered DM for {agent} failed; the next recheck retries", file=sys.stderr)
+            continue
+        with open(os.path.join(STATE, "dm-sent.lock"), "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            write_atomic(path, json.dumps([d for d in read_json(path, []) if d not in over]))
+    return 0
 
 
 def cmd_grok_stop():
@@ -956,6 +993,7 @@ def main(argv):
     p = sub.add_parser("hook"); p.add_argument("agent", choices=AGENTS); p.add_argument("--item")
     sub.add_parser("grok-stop")
     sub.add_parser("grok-failure")
+    sub.add_parser("recheck")
     p = sub.add_parser("handoff")
     p.add_argument("--agent", required=True, choices=AGENTS)
     p.add_argument("--cwd", default=os.getcwd())
@@ -975,6 +1013,8 @@ def main(argv):
         return cmd_grok_stop()
     if args.cmd == "grok-failure":
         return cmd_grok_failure()
+    if args.cmd == "recheck":
+        return cmd_recheck()
     if args.cmd == "handoff":
         return cmd_handoff(args)
     if args.cmd == "handoffs":
