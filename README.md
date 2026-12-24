@@ -14,6 +14,7 @@ Atlas loads skills from `<atlas-main>/personal/skills/` unless `ATLAS_PERSONAL_D
 - `skills/speckle-discourse-admin/` — read, reply, and administer speckle.community through the MCP server named `speckle-discourse`
 - `skills/send-speckle-mesh/` — publish one triangle mesh to a Speckle project as a bundle version
 - `skills/momus/scripts/review-engine.sh` — runner for `momus`, `ariadne`, and `grug`
+- `kits/<name>/` — a specialised kit: a skill with its own tooling, in a git repo of its own. This repo is public and ignores the folder, so a kit is never published from here and does not come with a clone. `git clean -ffdx` would delete them
 - `agents/<name>.md` — Claude Code sub-agents, linked into `~/.claude/agents` (`code-review-reviewer`)
 - `AGENTS.md` — standing instructions for every harness
 
@@ -25,7 +26,7 @@ Atlas loads skills from `<atlas-main>/personal/skills/` unless `ATLAS_PERSONAL_D
 - Codex reads `~/.codex/AGENTS.md`, and Grok reads `~/.grok/AGENTS.md`. Both are symlinks to the same file.
 - Cursor reads `~/.cursor/rules/*.mdc`. Install writes `atlas-personal.mdc`, which names `AGENTS.md` and tells the agent to read it.
 
-Each skill directory that contains a `SKILL.md` directly under `skills/` is linked into `~/.agents/skills`, `~/.claude/skills`, `~/.grok/skills`, `~/.codex/skills`, and `~/.cursor/skills`. A `skills/<repo>/<name>/` skill stays in the tree for atlas sync and is not linked globally. Inside a Speckle repo, atlas sync still copies the skills into `.agents/skills` and `.claude/skills`.
+Each directory that contains a `SKILL.md` directly under `skills/` or `kits/` is linked into `~/.agents/skills`, `~/.claude/skills`, `~/.grok/skills`, `~/.codex/skills`, and `~/.cursor/skills`. A `skills/<repo>/<name>/` skill stays in the tree for atlas sync and is not linked globally. Inside a Speckle repo, atlas sync still copies the `skills/` ones into `.agents/skills` and `.claude/skills`.
 
 ## Commands
 
