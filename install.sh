@@ -54,7 +54,8 @@ alwaysApply: true
 Follow the standing instructions in \`$repo/AGENTS.md\`. Read that file. It applies in every harness.
 EOF
 
-# Every-repo skills only. A skills/<repo>/<name> directory stays for atlas sync.
+# Every-repo skills, and kits, which are repos of their own that this public one ignores.
+# A skills/<repo>/<name> directory stays for atlas sync.
 link_skill() {
   local src="$1" dest="$2"
   mkdir -p "$(dirname "$dest")"
@@ -65,7 +66,7 @@ link_skill() {
   fi
 }
 
-for skill in "$repo"/skills/*; do
+for skill in "$repo"/skills/* "$repo"/kits/*; do
   [[ -f "$skill/SKILL.md" ]] || continue
   name=$(basename "$skill")
   for root in \
