@@ -14,7 +14,7 @@ Atlas loads skills from `<atlas-main>/personal/skills/` unless `ATLAS_PERSONAL_D
 - `skills/speckle-discourse-admin/` — read, reply, and administer speckle.community through the MCP server named `speckle-discourse`
 - `skills/send-speckle-mesh/` — publish one triangle mesh to a Speckle project as a bundle version
 - `skills/momus/scripts/review-engine.sh` — runner for `momus`, `ariadne`, and `grug`
-- `kits/<name>/` — a specialised kit: a skill with its own tooling, in a git repo of its own. This repo is public and ignores the folder, so a kit is never published from here and does not come with a clone. `git clean -ffdx` would delete them
+- `kits/<name>/` — a specialised kit: a skill that brings its own tooling, linked like a skill. `kits/product-vignettes/` makes short clips from real Speckle UI and places them in a Figma Slides deck
 - `agents/<name>.md` — Claude Code sub-agents, linked into `~/.claude/agents` (`code-review-reviewer`)
 - `AGENTS.md` — standing instructions for every harness
 

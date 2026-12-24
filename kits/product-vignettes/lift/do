@@ -1,0 +1,4 @@
+#!/bin/zsh
+# do <dir> '<python line>' [wait s]: send one line to drive.py and print its answer.
+d=$1; touch $d/cmd.txt $d/out.txt; n=$(( $(wc -l < $d/cmd.txt) + 1 )); print -r -- "$2" >> $d/cmd.txt
+for i in {1..600}; do l=$(grep -m1 "^$n	" $d/out.txt 2>/dev/null) && { print -r -- "${l#*	}"; exit 0 }; sleep 0.25; done; echo timeout
