@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Product vignettes toolkit. Run from an event's vignettes/ folder.
 
-  vk.py init <vignettes dir>   copy the kit, lift tools and brief into a new event
+  vk.py init <vignettes dir>   copy the kit, lift tools, SOUL.md and brief into a new event
   vk.py scan <dir>             look for emails, tokens and ids in lifted UI before it goes on screen
   vk.py reels [name ...]       splice reels.toml into pairs/<name>.mp4, check them, write pairs/qa/<name>.png
   vk.py ok <name>              sign off a reel after looking at its QA sheet
-  vk.py deck <name>            upload parts and the payload for deck.js (needs the sign-off)
+  vk.py deck <name>            Figma only: upload parts and the payload for deck.js (needs the sign-off)
 """
 import hashlib
 import json
@@ -223,9 +223,9 @@ def cmd_init(d):
     v.mkdir(parents=True, exist_ok=True)
     shutil.copytree(HERE / "kit", v / "_kit")
     shutil.copytree(HERE / "lift", v / "_lift")
-    for f in ("BRIEF.md", "reels.toml"):
-        if not (v / f).exists():
-            shutil.copy(HERE / "templates" / f, v / f)
+    for f in (HERE / "SOUL.md", HERE / "templates/BRIEF.md", HERE / "templates/reels.toml"):
+        if not (v / f.name).exists():
+            shutil.copy(f, v / f.name)
     rev = run("git", "-C", str(HERE), "log", "-1", "--format=%h %ad", "--date=short", "--", ".").strip()
     (v / "KIT").write_text(f"product-vignettes {rev}\n")
     subprocess.run(["npm", "install", "--no-audit", "--no-fund"], cwd=v / "_kit", check=True)

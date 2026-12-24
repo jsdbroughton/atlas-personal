@@ -1,7 +1,7 @@
-// Figma Slides helpers, run inside the deck's own browser tab (Claude in Chrome javascript_tool), where the
+// Figma Slides helpers, run inside the deck's own browser tab (FIGMA.md says how), where the
 // page exposes the Plugin API as `figma`. Paste this whole file once per page load, then call window.__deck.*.
 // Every write takes the deck's file key and refuses to run in any other file (a reel once went to the wrong deck).
-// Speaker notes are not reachable from the page: type them in the notes pane (see SKILL.md).
+// Speaker notes are not reachable from the page: type them in the notes pane (see FIGMA.md).
 (() => {
   const BLUE = { r: 20 / 255, g: 111 / 255, b: 1 }, WHITE = { r: 1, g: 1, b: 1 }
   const key = () => location.pathname.split('/')[2]
@@ -17,12 +17,12 @@
     // Every slide in order: index (1-based, skipped slides included), id, skipped, first 60 characters of its title.
     list: () => flat().map((s, i) => ({ i: i + 1, id: s.id, skip: s.isSkippedSlide, title: (titleOf(s)?.characters || '').replace(/\s+/g, ' ').slice(0, 60) })),
 
-    // A hidden file input the browser tool's file_upload can target (find "claude video upload").
+    // A hidden file input the browser tool's file_upload can target (find "vignette video upload").
     // Each chosen file lands in window.__vid[name] as bytes.
     upload: () => {
       document.getElementById('__up')?.remove(); window.__vid = {}
       const i = document.createElement('input'); i.type = 'file'; i.multiple = true; i.id = '__up'
-      i.setAttribute('aria-label', 'claude video upload')
+      i.setAttribute('aria-label', 'vignette video upload')
       i.style.cssText = 'position:fixed;left:0;top:0;width:10px;height:10px;opacity:0.01;z-index:99999'
       i.addEventListener('change', async () => { for (const f of i.files) window.__vid[f.name] = new Uint8Array(await f.arrayBuffer()) })
       document.body.appendChild(i); return 'ready'

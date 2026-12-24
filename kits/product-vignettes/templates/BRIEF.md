@@ -2,16 +2,18 @@
 
 Recut the event's screen recordings (or the live product) as product vignettes: short,
 silent, beat-by-beat animations made of the product's **real UI elements**, isolated on
-black, with no browser or app chrome. The style is Dimitrie's keynote clips (see the
-references below). The arrangement and animation are synthetic. The UI pieces and the
+black, with no browser or app chrome. The style is [@didimitrie](https://github.com/didimitrie)'s
+keynote clips. The arrangement and animation are synthetic. The UI pieces and the
 model images are real.
+
+Read `SOUL.md` beside this file first. It wins over everything here.
 
 The reference clip is `v1-conditioning/` in
 `--code-experiments/next-webinar-2026-12-08/vignettes/`. Read its `clip.html` first and
 match it: layout, timing, scale, how the lifted UI is loaded, changed and animated, and the
 model pane. Render its stills to see it.
 
-## Rules (they win over everything else)
+## Rules
 
 1. **One idea per clip.** 10–15 s. Cut everything the idea doesn't need.
 2. **Real product, real models.** UI comes from the live app's DOM (lifted, see below).
@@ -53,7 +55,7 @@ All paths are relative to `vignettes/`.
   `N.cursor`). **Don't edit shared files** (`_kit/*`, `_lift/*`). Put helpers you need
   inside your own `clip.html`. If a shared file really needs a fix, say so in your report.
 - `_lift/recv.py <out dir> <page origin>`: lift from a browser that is already open and
-  signed in (the in-app pane or Chrome). It serves the lift code to the page and writes what
+  signed in. It serves the lift code to the page and writes what
   the page sends back. See its docstring.
 - `_lift/drive.py <dir>`: a headless signed-in browser at 1440×1000, DSF 2, dark mode.
   Start it in the background, one per agent, each with its own `<dir>` under
@@ -94,7 +96,7 @@ All paths are relative to `vignettes/`.
 
 ## References
 
-- Dimitrie's keynote-clips `SOUL.md` and `HANDOVER.md` (Drive). SOUL wins.
+- `SOUL.md`, and the keynote clips' `HANDOVER.md` (Speckle's Drive).
 - What each recording shows, and caveats: the event's `PLAN.md`.
 - Make a contact sheet of your recording:
   `ffmpeg -i ../clips/clipN-x.mp4 -vf "fps=1/3,scale=480:-1,tile=6x4:padding=4" -frames:v 1 sheet.png`

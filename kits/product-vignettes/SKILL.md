@@ -1,20 +1,25 @@
 ---
 name: product-vignettes
-description: Make short product vignettes from real Speckle UI (lifted from the live app, real model renders), splice them into two- or three-shot reels, and place them as video slides in a Figma Slides deck. Use when building webinar, keynote or customer-deck clips of Speckle Next features, recutting screen recordings into vignettes, joining clips into one slide video, or putting a video on a Figma slide.
+description: Make short product vignettes from real Speckle UI (lifted from the live app, real model renders), splice clips that belong together into reels, and place them as video slides in a deck (Figma Slides preferred). Use when building webinar, keynote or customer-deck clips of Speckle Next features, recutting screen recordings into vignettes, joining clips into one slide video, or putting a video on a slide.
 ---
 
 # Product vignettes
 
+Read [SOUL.md](SOUL.md) first. It wins over everything below: curate, less is more; tasteful, not
+motion; real product, real models; no music.
+
 Silent, beat-by-beat clips of one product idea each, made of the product's real UI on black,
-then spliced into one video per slide. The toolkit is this folder
-(`atlas-personal/kits/product-vignettes`, in a public repo: changes go in by pull request).
-Event folders stay in the Speckle atlas root's
-`--code-experiments/`. The first event built with it is `--code-experiments/next-webinar-2026-12-08` (its `PLAN.md`
-has the history; its `vignettes/` is the worked example).
+one video per slide. The toolkit is this folder (`atlas-personal/kits/product-vignettes`, in a
+public repo: changes go in by pull request). Event folders stay in the Speckle atlas root's
+`--code-experiments/`. The first one, `next-webinar-2026-12-08`, is the worked example: its
+`PLAN.md` has the history, its `vignettes/` the clips.
+
+Any agent with a shell and a browser it can drive can use this. Claude and Figma Slides are
+preferred because they are shown to work; neither is required.
 
 ## Rules
 
-These come from the people who own the decks and win over anything else.
+These come from the people who own the decks and hold alongside SOUL.md.
 
 - Every word and UI piece on screen comes from the product. 3D is real model geometry
   (viewer renders or meshes exported from a real model), never drawn.
@@ -25,7 +30,6 @@ These come from the people who own the decks and win over anything else.
   Run, Accept, Save, Create alert, toggle, or type in a chat.
 - Event folders stay local; the toolkit is public, so nothing from an event goes into it. Secrets and tokens are never printed or copied;
   token files are read only by the lift driver.
-- Confirm the deck URL with the person before the first write to it.
 
 ## 1. Start an event
 
@@ -33,8 +37,8 @@ These come from the people who own the decks and win over anything else.
 python3 <toolkit>/vk.py init <event>/vignettes
 ```
 
-Copies `kit/` to `_kit/` (Dimitrie's keynote-clips kit plus the N helpers), `lift/` to
-`_lift/`, the brief and a `reels.toml` skeleton, writes `KIT` (the toolkit commit it came from)
+Copies `kit/` to `_kit/` ([@didimitrie](https://github.com/didimitrie)'s keynote-clips kit plus the N helpers), `lift/` to
+`_lift/`, `SOUL.md`, the brief and a `reels.toml` skeleton, writes `KIT` (the toolkit commit it came from)
 and installs the renderer. Each event keeps its own kit snapshot, so an old event still renders
 the same after the toolkit changes. Fix kit bugs in the toolkit, not in an event's `_kit/`.
 
@@ -44,7 +48,7 @@ Follow `vignettes/BRIEF.md`: one idea per clip, 10–15 s, 1040×840 on black, e
 pure function of `t`, the last frame a designed resting state. To get the UI, pick one:
 
 - `_lift/recv.py <clip>/ui <page origin>`: lift from a browser already open and signed in
-  (the in-app pane or Chrome). In the page, `eval` the served `inject.js`, then
+  (any browser). In the page, `eval` the served `inject.js`, then
   `__send(__row(/text/), 'name.html')`. Stop the receiver when done.
 - `_lift/drive.py <dir>`: a headless signed-in browser you drive line by line (see BRIEF).
 
@@ -55,8 +59,8 @@ parallel, one clip each, each with its own lift dir; the main session commits.
 
 ## 3. Splice reels
 
-Pair clips whose ideas follow on (a ranked list, then a set made from it, then a question
-asked with it). Describe each reel in `vignettes/reels.toml`, then from `vignettes/`:
+One clip on its own is the default. Pair clips only when the second idea needs the first (a ranked
+list, then a set made from it, then a question asked with it). Describe each reel in `vignettes/reels.toml`, then from `vignettes/`:
 
 ```
 python3 <toolkit>/vk.py reels            # all, or name some
@@ -65,7 +69,7 @@ python3 <toolkit>/vk.py reels            # all, or name some
 - **settle** is when a lead shot's last beat has come to rest. Judge it from frames: the slow
   3D push keeps the image moving, so a frame diff can't find it. The cut is
   settle + hold (1.8 s) + dip (0.5 s), so no join feels breathless.
-- **start** on the first shot skips the black opening: Figma uses frame 0 as the thumbnail.
+- **start** on the first shot skips the black opening: Figma, for one, uses frame 0 as the thumbnail.
   The build fails a reel whose frame 0 is black.
 - A lead shot that would click into the next shot's page during its hold gets a lead copy:
   copy it to `_pairs/<clip>-lead/`, hide its cursor, push its click beats to 99
@@ -79,37 +83,16 @@ The hold frames should show the same page, at rest. When they do: `vk.py ok <nam
 
 ## 4. Place in the deck
 
-The Figma MCP's `use_figma` runs the same Plugin API, but it can't upload video and its call
-limit can run out mid-deck. So placement runs in the deck's own tab in the person's browser
-(Claude in Chrome), where the page exposes `figma`:
+`vk.py ok` leaves a finished, silent `pairs/<name>.mp4` that any deck tool can hold. Confirm the
+deck and the slide with the person before the first write.
 
-1. `vk.py deck <name>` checks the sign-off and prints the upload parts (9 MB each, the browser
-   tool takes 10 MB a call) and the payload.
-2. Open the deck tab. Paste `deck.js` with `javascript_tool`, then `__deck.list()` and check
-   the deck key and the slide you're about to touch with the person.
-3. `__deck.upload()`, `find` "claude video upload", `file_upload` every part.
-4. `await __deck.place(payload)`. With no `slide` it clones the template next to itself and
-   returns the new id: write it into `reels.toml`. A re-cut swaps only the video and reports
-   `changed: false` if the bytes are the same.
-5. `await __deck.readback([ids])`, then `__deck.cleanup()`.
-6. Notes, by hand: `speakerNotes` isn't reachable from the page. Select the slide, click
-   inside the notes text, take a zoomed screenshot to confirm the caret is in the notes, then
-   cmd+a and type. Keystrokes that land on the canvas fire shortcuts.
-7. Check playback: present menu → Presentation; in the audience tab read each `<video>`'s
-   duration, size and paused state; close that tab.
+- **Figma Slides** (preferred, and the route shown to work): follow [FIGMA.md](FIGMA.md).
+- **Any other deck** (Keynote, PowerPoint, Google Slides): insert the mp4 with that tool's own
+  video insert, at the size of the slide's video area, set to play on its own and loop. This
+  route is untried with this kit, so say so, and check one slide fully before doing the rest.
 
-Gotchas: select slides with `figma.currentPage.selection` and `figma.viewport`, not by
-navigating (a "Leave site?" dialog blocks while uploads save). Return values that look like a
-query string (`a=b&c`) are blocked by the browser tool; shape output as arrays or objects.
-Write `String.fromCharCode(8232)` for a U+2028 line separator; the tool rejects `\u2028`.
-To edit text, set the whole string, then style ranges.
-
-If `javascript_tool` starts failing with "Cannot access a chrome-extension:// URL of different
-extension" right after `file_upload` (seen 21 Dec, in a fresh tab too; the same steps worked
-on 8 Dec), the tab's page is out of reach and the uploaded bytes with it. Don't retry in that
-tab: close it, tell the person, and check whether another extension acts on figma.com. The deck
-is unchanged until `place` or `setVideo` runs. A raw file key in a return value is blocked as
-base64 by the browser tool; compare it in the page (`__deck.key() === '…'`) instead.
+Either way, finish by typing the notes, then play the deck in present mode and check that each
+video is the right one and starts by itself.
 
 ## Done means
 
