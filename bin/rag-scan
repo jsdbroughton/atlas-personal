@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""The local half of rag: rag-scan <base> <material file>
+
+Prints findings, writes what the model should read, and exits 1 when a finding is red.
+Every commit is read, because a line added and then removed is still published by the push.
+A match is never printed, only its file and kind.
+"""
+import pathlib
+import re
+import subprocess
+import sys
+
+LIMIT = 400_000  # characters of material; more than this is not a quick look
+SECRETS = {
+    "private key": r"-----BEGIN [A-Z ]*PRIVATE KEY",
+    "GitHub token": r"\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,})",
+    "AWS key": r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b",
+    "API key": r"\b(?:sk|rk|pk)[-_](?:live|proj|ant|test)?[-_]?[A-Za-z0-9_-]{24,}",
+    "Google key": r"\bAIza[0-9A-Za-z_-]{35}\b",
+    "Slack token or webhook": r"\bxox[abeprs]-[A-Za-z0-9-]{10,}|hooks\.slack\.com/services/T\w+/B\w+/\w+",
+    "Discord webhook": r"discord(?:app)?\.com/api/webhooks/\d+/[\w-]{20,}",
+    "Linear key": r"\blin_(?:api|oauth)_[A-Za-z0-9]{20,}",
+    "signed token": r"\beyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,}",
+    "password in a URL": r"\b[a-z][a-z0-9+.-]*://[^\s/:@<>${}\"']+:[^\s/@<>${}\"']{6,}@",
+    "assigned secret": r"(?i)\b\w*(?:secret|token|passw(?:or)?d|api_?key)\w*[\"']?\s*[:=]\s*[\"'](?=[^\"']*\d)[A-Za-z0-9+/_=-]{20,}[\"']",
+}
+SECRET_FILES = re.compile(
+    r"(^|/)(\.env(\.(?!example$|sample$)[\w.-]+)?|id_(rsa|ed25519|ecdsa)|credentials(\.json)?|.*\.(pem|p12|pfx|key|keychain-db)|mise\.local\.toml|\.netrc)$"
+)
+EMAIL = re.compile(r"\b[\w.+-]+@(?!example\.|users\.noreply\.)[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b", re.IGNORECASE)
+EMAIL_OK = re.compile(r"^(git@|noreply@)", re.IGNORECASE)
+UNREAD = re.compile(r"(^|/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|uv\.lock|Cargo\.lock)$")
+
+found: dict[str, None] = {}
+
+
+def git(*args: str) -> str:
+    return subprocess.run(["git", *args], check=True, capture_output=True, text=True, errors="replace").stdout
+
+
+def say(colour: str, where: str, what: str) -> None:
+    found[f"- {colour} `{where}`: {what}"] = None
+
+
+def look(where: str, text: str) -> None:
+    for kind, pattern in SECRETS.items():
+        if re.search(pattern, text):
+            say("RED", where, f"looks like a {kind}. Fix: take it out of the commit itself, not in a later one, and revoke it if it was real.")
+    if any(not EMAIL_OK.match(m) for m in EMAIL.findall(text)):
+        say("AMBER", where, "holds an email address. Fix: remove it, or say why it is public.")
+
+
+def added(patch: str):
+    """(file, line) for each line a patch adds."""
+    name, body = "", False
+    for line in patch.splitlines():
+        if line.startswith("diff --git "):
+            name, body = line.rsplit(" b/", 1)[-1], False
+        elif line.startswith("@@"):
+            body = True
+        elif body and line.startswith("+"):
+            yield name, line[1:]
+
+
+def main(base: str, out: str) -> int:
+    start = git("merge-base", base, "HEAD").strip()
+    span = f"{start}..HEAD"
+    messages = git("log", "--reverse", "--format=commit %h%n%B", span)
+    look("commit messages", messages)
+
+    net = git("diff", "--no-ext-diff", "--no-renames", "-U0", start, "HEAD")
+    kept = set(added(net))
+    gone: dict[tuple[str, str], None] = {}
+    per_file: dict[str, list[str]] = {}
+    for name, line in added(git("log", "--no-ext-diff", "--no-renames", "-m", "-p", "-U0", "--format=", span)):
+        per_file.setdefault(name, []).append(line)
+        if line.strip() and (name, line) not in kept:
+            gone[(name, line)] = None
+    for name, lines in per_file.items():
+        look(name, "\n".join(lines))
+    for name in {n for n in git("log", "-z", "-m", "--format=", "--name-only", "--diff-filter=AM", "--no-renames", span).split("\0") if n.strip()}:
+        if SECRET_FILES.search(name.strip()):
+            say("RED", name.strip(), "is a kind of file that holds credentials. Fix: take it out of the commit itself.")
+
+    unread = {}
+    for row in git("log", "-z", "-m", "--format=", "--numstat", "--diff-filter=AM", "--no-renames", span).split("\0"):
+        if not row.strip():
+            continue
+        plus, _, name = row.strip().split("\t", 2)
+        if plus == "-":
+            say("AMBER", name, "was not read, because it is not text. Fix: look at it, then say in the pull request that you did.")
+        if plus == "-" or UNREAD.search(name):
+            unread[name] = None
+
+    print("\n".join(sorted(found, key=lambda f: not f.startswith("- RED"))), end="\n" if found else "")
+    if any(f.startswith("- RED") for f in found):
+        return 1
+
+    skip = [f":(exclude,literal){n}" for n in unread]
+    material = "\n".join([
+        "# Lines taken out by a later commit, still published",
+        *([f"{n}: {line}" for n, line in gone if n not in unread] or ["none"]),
+        "# Commit messages", messages,
+        "# Files not shown", *(unread or ["none"]),
+        "# Net change", git("diff", "--no-ext-diff", "--no-renames", "-U15", start, "HEAD", "--", ".", *skip),
+    ])
+    if len(material) > LIMIT:
+        print(f"rag: {len(material):,} characters is too much for one look; split the branch", file=sys.stderr)
+        return 2
+    pathlib.Path(out).write_text(material)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(*sys.argv[1:3]))
+    except Exception as e:  # a crash must not look like exit 1, which means red
+        print(f"rag: {type(e).__name__}: {e}", file=sys.stderr)
+        sys.exit(2)

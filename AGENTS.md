@@ -44,9 +44,14 @@ Edits to skills and scripts in the atlas-personal checkout reach `origin/main` a
 
 1. Branch from current `origin/main`.
 2. Commit on that branch. Instruction text the change depends on goes in the same commit.
-3. Push the branch and open a pull request into `main`.
-4. Squash-merge it (`gh pr merge --squash --subject … --body …`) in the same session. This repo asks for no review.
-5. Check out `main` and pull, so the local checkout matches `origin/main`.
+3. Run `rag` in that checkout, before the push: the repo is public, so a pushed commit is already published. It takes under half a minute.
+   - `RED`: do not push. Fix it and run again. When the problem is in an earlier commit, rewrite that commit, because a later one leaves it in the history. Only Jonathon can overrule a red.
+   - `AMBER`: fix it, or say in the pull request and the hand-back why it stands.
+   - `NOT JUDGED`: do not push. Clear the reason it prints and run again, or ask Jonathon.
+   - Commits added after a run need another run. Work in a separate worktree with the clone on `main`, and the installed `rag` is then the merged version, not the branch's own.
+4. Push the branch and open a pull request into `main`. End its body with the `RAG:` line for the last commit.
+5. Squash-merge it (`gh pr merge --squash --subject … --body …`) in the same session. This repo asks for no other review.
+6. Check out `main` and pull, so the local checkout matches `origin/main`.
 
 `main` shows that squash commit and nothing from the branch. Pass the squash subject and body yourself so the message stays free of agent attribution. `main` accepts a pull request only, and squash is the only merge method.
 
