@@ -54,7 +54,7 @@ alwaysApply: true
 Follow the standing instructions in \`$repo/AGENTS.md\`. Read that file. It applies in every harness.
 EOF
 
-# Every-repo skills, and kits, which are repos of their own that this public one ignores.
+# Every-repo skills, and kits (skills with their own tooling).
 # A skills/<repo>/<name> directory stays for atlas sync.
 link_skill() {
   local src="$1" dest="$2"

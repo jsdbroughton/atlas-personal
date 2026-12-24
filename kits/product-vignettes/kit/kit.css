@@ -1,0 +1,3 @@
+@font-face { font-family: 'Inter Variable'; src: url('/_kit/node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2') format('woff2'); font-weight: 100 900; }
+html, body { margin: 0; padding: 0; background: #000000; overflow: hidden; }
+canvas { display: block; position: absolute; left: 0; top: 0; }
