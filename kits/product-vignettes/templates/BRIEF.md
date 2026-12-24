@@ -8,10 +8,10 @@ model images are real.
 
 Read `SOUL.md` beside this file first. It wins over everything here.
 
-The reference clip is `v1-conditioning/` in
-`--code-experiments/next-webinar-2026-12-08/vignettes/`. Read its `clip.html` first and
+The reference clip is `_example/`, beside this file. Read its `clip.html` first and
 match it: layout, timing, scale, how the lifted UI is loaded, changed and animated, and the
-model pane. Render its stills to see it.
+model pane. Render its stills to see it, from `_kit/`:
+`FFMPEG=$(which ffmpeg) node render.mjs _example --stills 1,2.6,4,5.6,7.2,8.6,10,13.9 --dsf 1 --cols 4`.
 
 ## Rules
 
@@ -87,19 +87,19 @@ All paths are relative to `vignettes/`.
 
 ## Look and layout
 
-- UI at scale 0.9–1.2 so text reads like the pilot. Model pane: rounded 16 px,
+- UI at scale 0.9–1.2 so text reads like the example. Model pane: rounded 16 px,
   `1px solid rgba(255,255,255,.07)`, background `#0c0d11`, the real render inside with a
   slow push. UI left, model right, unless the idea is better served otherwise (e.g. no 3D).
-- A cursor (the kit's SVG in the pilot) only for real clicks in the story.
+- A cursor (the SVG in the example) only for real clicks in the story.
 - Vertically balance each scene. Nothing clipped or overlapping. Check at full
   resolution once (a crop of a 2x frame) that text is sharp.
 
 ## References
 
-- `SOUL.md`, and the keynote clips' `HANDOVER.md` (Speckle's Drive).
-- What each recording shows, and caveats: the event's `PLAN.md`.
+- `SOUL.md` and `_example/`.
+- What each recording shows, and its caveats: ask whoever gave you the recording.
 - Make a contact sheet of your recording:
-  `ffmpeg -i ../clips/clipN-x.mp4 -vf "fps=1/3,scale=480:-1,tile=6x4:padding=4" -frames:v 1 sheet.png`
+  `ffmpeg -i <recording>.mp4 -vf "fps=1/3,scale=480:-1,tile=6x4:padding=4" -frames:v 1 sheet.png`
   and grab full frames with `-ss <t> -frames:v 1`.
 
 ## Done means

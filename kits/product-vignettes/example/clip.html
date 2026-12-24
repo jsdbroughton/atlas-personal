@@ -1,0 +1,89 @@
+<!doctype html><meta charset="utf-8"><title>example: a proposal held for a person</title>
+<link rel="stylesheet" href="/_kit/kit.css">
+<link rel="stylesheet" href="/_kit/next.css">
+<style>
+.pane { position: absolute; top: 40px; width: 456px; height: 760px; border-radius: 16px; overflow: hidden; border: 1px solid rgba(255,255,255,.07); background: #0c0d11; }
+.pane img { position: absolute; display: block; }
+#pA { left: 560px; } #pB { left: 556px; width: 460px; }
+#imA { left: -14px; top: -80px; width: 500px; }
+#imB { left: -150px; top: -40px; width: 660px; }
+#reveal { position: absolute; overflow: hidden; }
+</style>
+<div class="pane" id="pA"><img id="imA" src="assets/building.webp"></div>
+<div class="pane" id="pB"><img id="imB" src="assets/lawn.webp"></div>
+<div id="reveal"></div>
+<svg id="cur" viewBox="0 0 24 30"><path d="M3 2v22l6-5.6 4 9.2 3.6-1.6-4-9h8.2z" fill="#000" stroke="#fff" stroke-width="1.7" stroke-linejoin="round"/></svg>
+<script src="/_kit/kit.js"></script>
+<script src="/_kit/next.js"></script>
+<script>
+const DUR = 14, { seg, lerp, smooth, inOut, outCubic, outQuint, clamp } = K
+const T = { ask: .2, mA: .5, acts: 1.2, pol: 2.4, sl: 2.9, slB: 3.9, pub: 4.6, said: 5.0, swap: 6.0, head: 6.6, row: 6.85, det: 7.25, bars: 7.8, pick: 9.3, acc: 10.4, out: 11.3 }
+const U = 'ui/'
+const NAMES = ['bubble-ask', 'act-opened', 'act-groups', 'act-edited', 'act-previewed', 'policy', 'bubble-published', 'said-published', 'panel-head', 'row-lawn', 'detail-lawn']
+const SA = 1.2, SB = .9, AX = 40, BX = 24
+let E, L = {}, P = {}
+
+function seek(t) {
+  const w = K.warp(t, DUR), out = inOut(seg(t, T.swap, T.swap + .5)), lift = -out * 30
+  // Scene A: the ask, the agent's steps, the policy it publishes with.
+  const A = [['bubble-ask', T.ask], ['act-opened', T.acts], ['act-groups', T.acts + .25], ['act-edited', T.acts + .5], ['act-previewed', T.acts + .75], ['policy', T.pol], ['bubble-published', T.pub], ['said-published', T.said]]
+  for (const [n, a] of A) { N.put(E[n], L[n][0], L[n][1] + lift, SA, seg(t, a, a + .45)); E[n].style.opacity *= 1 - out }
+  const v = Math.round(lerp(50, 80, inOut(seg(t, T.sl, T.slB)))), f = (v - 50) / 30
+  P.fill.style.width = (157.016 * f) + 'px'; P.thumb.style.left = (155.211 * f) + 'px'; P.pct.textContent = v + '%'
+  // Models: the building as the transform is written, the held lawn while a person decides it.
+  const ma = smooth(seg(t, T.mA, T.mA + .8)), mb = smooth(seg(t, T.swap + .2, T.swap + 1))
+  document.getElementById('pA').style.opacity = ma * (1 - mb)
+  document.getElementById('imA').style.transform = `scale(${lerp(1, 1.05, seg(w, 0, T.swap + 1))})`
+  document.getElementById('pB').style.opacity = mb
+  document.getElementById('imB').style.transform = `scale(${lerp(1, 1.06, seg(w, T.swap, DUR))})`
+  // Scene B: the held proposal, answered by a person.
+  N.put(E['panel-head'], BX, L.head, SB, seg(t, T.head, T.head + .45))
+  N.put(E['row-lawn'], BX, L.row, SB, seg(t, T.row, T.row + .45))
+  const d = outCubic(seg(t, T.det, T.det + .7)), R = document.getElementById('reveal')
+  R.style.left = BX + 'px'; R.style.top = L.det + 'px'; R.style.width = L.detW + 'px'; R.style.height = (d * L.detH) + 'px'
+  E['detail-lawn'].style.opacity = seg(t, T.det, T.det + .3)
+  P.bars.forEach((b, i) => { const a = T.bars + i * .1; b.el.style.width = (outQuint(seg(t, a, a + .8)) * b.w) + 'px' })
+  const picked = t >= T.pick, done = t >= T.acc
+  P.combo.textContent = picked ? 'G2050' : 'Unclassified'; P.chip.textContent = picked ? 'G2050' : 'Unclassified'
+  P.state.data = done ? ' Accepted' : ' Needs review'
+  P.state.parentElement.setAttribute('style', done ? P.stOk : P.stHold); P.dot.setAttribute('style', done ? P.dotOk : P.dotHold)
+  P.by.style.opacity = seg(t, T.acc + .15, T.acc + .45)
+  P.comboEl.style.transform = `scale(${N.press(t, T.pick)})`; P.accEl.style.transform = `scale(${N.press(t, T.acc)})`
+  if (P.accAt) N.cursor(document.getElementById('cur'), t, [[0, 1080, 900], [T.sl - .5, 900, 700], [T.sl - .05, ...P.thumbAt0], [T.slB, ...P.thumbAt1], [T.swap, 760, 560], [T.pick - 1, 640, 520], [T.pick - .05, ...P.comboAt], [T.acc - .9, P.comboAt[0] + 40, P.comboAt[1] + 60], [T.acc - .05, ...P.accAt], [T.out + .8, P.accAt[0] + 120, P.accAt[1] + 160]], [T.sl, T.pick, T.acc], [T.sl - 1, T.out])
+}
+
+;(async () => {
+  await K.fonts()
+  E = await N.ui(Object.fromEntries(NAMES.map(n => [n, U + n + '.html'])))
+  document.getElementById('reveal').appendChild(E['detail-lawn'])
+  const size = n => { const r = E[n].firstElementChild.getBoundingClientRect(); return [r.width, r.height] }
+  // Scene A column: the user's messages sit right, the agent's steps and text left.
+  let y = 60; const right = AX + 470
+  for (const n of ['bubble-ask', 'act-opened', 'act-groups', 'act-edited', 'act-previewed', 'policy', 'bubble-published', 'said-published']) {
+    const [w, h] = size(n), mine = n.startsWith('bubble')
+    L[n] = [mine ? right - w * SA : AX, y]; y += h * SA + (n.startsWith('act') && n !== 'act-previewed' ? 4 : 14)
+  }
+  L.head = Math.round((840 - (size('panel-head')[1] + size('row-lawn')[1] + size('detail-lawn')[1]) * SB) / 2); L.row = L.head + size('panel-head')[1] * SB; L.det = L.row + size('row-lawn')[1] * SB
+  const [dw, dh] = size('detail-lawn'); L.detW = dw * SB; L.detH = dh * SB; E['detail-lawn'].style.transform = `scale(${SB})`
+  // Live pieces of the lifted UI.
+  const sp = [...E.policy.querySelectorAll('span')]
+  P.thumb = E.policy.querySelector('[role=slider]')
+  P.fill = sp.find(s => /background-color:rgb\(78, 130, 247\)/.test(s.getAttribute('style')))
+  P.pct = N.leaf(E.policy, /^80%$/)
+  P.bars = [...E['detail-lawn'].querySelectorAll('span')].filter(s => /background-color:rgb\((78, 130, 247|59, 63, 74)\)/.test(s.getAttribute('style')) && s.parentElement.getAttribute('style').includes('rgb(27, 29, 36)')).map(el => ({ el, w: parseFloat(getComputedStyle(el).width) }))
+  P.combo = N.leaf(E['detail-lawn'], /^G2050$/); P.comboEl = E['detail-lawn'].querySelector('[role=combobox]')
+  P.chip = N.leaf(E['row-lawn'], /^G2050$/); P.state = N.text(E['row-lawn'], /^Accepted$/)
+  P.dot = [...E['row-lawn'].querySelectorAll('span')].find(s => /background-color:rgb\(78, 130, 247\)/.test(s.getAttribute('style')))
+  for (const el of [P.chip.parentElement, P.chip, P.combo]) { el.style.width = 'auto'; el.style.maxWidth = 'none' }
+  P.by = N.leaf(E['detail-lawn'], /^Accepted by/); P.accEl = [...E['detail-lawn'].querySelectorAll('button')].find(b => /Accept/.test(b.textContent))
+  // Held state styling comes from a real Needs review row.
+  const held = document.createElement('div'); held.innerHTML = await (await fetch(U + 'row-needs.html')).text()
+  P.stOk = P.state.parentElement.getAttribute('style'); P.stHold = N.text(held, /^Needs review$/).parentElement.getAttribute('style')
+  P.dotOk = P.dot.getAttribute('style'); P.dotHold = [...held.querySelectorAll('span')].find(s => /(^|;)width:6px/.test(s.getAttribute('style'))).getAttribute('style')
+  seek(T.sl - .05); P.thumbAt0 = N.at(P.thumb, .5, .6)
+  seek(T.slB); P.thumbAt1 = N.at(P.thumb, .5, .6)
+  seek(T.pick - .05); P.comboAt = N.at(P.comboEl, .25, .55)
+  seek(T.acc - .05); P.accAt = N.at(P.accEl, .45, .55)
+  seek(0); window.clip = { duration: DUR, seek, ready: true }
+})()
+</script>
