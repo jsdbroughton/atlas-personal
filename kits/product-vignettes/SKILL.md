@@ -1,6 +1,6 @@
 ---
 name: product-vignettes
-description: Make short product vignettes from real Speckle UI (lifted from the live app, real model renders), splice them into two- or three-shot reels, and place them as video slides in a deck (Figma Slides preferred). Use when building webinar, keynote or customer-deck clips of Speckle Next features, recutting screen recordings into vignettes, joining clips into one slide video, or putting a video on a slide.
+description: Make short product vignettes from real Speckle UI (lifted from the live app, real model renders), splice clips that belong together into reels, and place them as video slides in a deck (Figma Slides preferred). Use when building webinar, keynote or customer-deck clips of Speckle Next features, recutting screen recordings into vignettes, joining clips into one slide video, or putting a video on a slide.
 ---
 
 # Product vignettes

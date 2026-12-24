@@ -223,10 +223,9 @@ def cmd_init(d):
     v.mkdir(parents=True, exist_ok=True)
     shutil.copytree(HERE / "kit", v / "_kit")
     shutil.copytree(HERE / "lift", v / "_lift")
-    shutil.copy(HERE / "SOUL.md", v / "SOUL.md")
-    for f in ("BRIEF.md", "reels.toml"):
-        if not (v / f).exists():
-            shutil.copy(HERE / "templates" / f, v / f)
+    for f in (HERE / "SOUL.md", HERE / "templates/BRIEF.md", HERE / "templates/reels.toml"):
+        if not (v / f.name).exists():
+            shutil.copy(f, v / f.name)
     rev = run("git", "-C", str(HERE), "log", "-1", "--format=%h %ad", "--date=short", "--", ".").strip()
     (v / "KIT").write_text(f"product-vignettes {rev}\n")
     subprocess.run(["npm", "install", "--no-audit", "--no-fund"], cwd=v / "_kit", check=True)
