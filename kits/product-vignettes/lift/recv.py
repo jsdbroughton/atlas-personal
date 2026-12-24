@@ -1,4 +1,4 @@
-"""Lift from a browser you already have open (the in-app pane, or Chrome): python recv.py <out dir> <page origin>
+"""Lift from a browser you already have open (any browser): python recv.py <out dir> <page origin>
 
 Serves lift.js + helpers.js at http://127.0.0.1:8765/inject.js and writes each POST /?name=<file> into <out dir>.
 CORS allows only <page origin> (e.g. http://clash.localhost:8091), so other sites can't write here.

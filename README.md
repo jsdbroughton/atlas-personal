@@ -14,7 +14,7 @@ Atlas loads skills from `<atlas-main>/personal/skills/` unless `ATLAS_PERSONAL_D
 - `skills/speckle-discourse-admin/` — read, reply, and administer speckle.community through the MCP server named `speckle-discourse`
 - `skills/send-speckle-mesh/` — publish one triangle mesh to a Speckle project as a bundle version
 - `skills/momus/scripts/review-engine.sh` — runner for `momus`, `ariadne`, `grug`, `lacon`, and `rag`
-- `kits/<name>/` — a specialised kit: a skill that brings its own tooling, linked like a skill. `kits/product-vignettes/` makes short clips from real Speckle UI and places them in a Figma Slides deck
+- `kits/<name>/` — a specialised kit: a skill that brings its own tooling, linked like a skill. `kits/product-vignettes/` makes short clips from real Speckle UI and places them in a deck, Figma Slides by preference
 - `agents/<name>.md` — Claude Code sub-agents, linked into `~/.claude/agents` (`code-review-reviewer`)
 - `AGENTS.md` — standing instructions for every harness
 

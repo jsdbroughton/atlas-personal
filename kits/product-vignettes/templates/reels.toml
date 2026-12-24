@@ -3,12 +3,12 @@
 #
 # settle = when the shot's last beat comes to rest (seconds into its mp4), judged from its frames.
 # The cut is settle + hold + dip, so every lead shot rests the same time before its dip.
-# start = offset into the first shot so frame 0 already shows content: Figma uses it as the thumbnail.
+# start = offset into the first shot so frame 0 already shows content: Figma, for one, uses it as the thumbnail.
 # A lead shot that would click into the next shot's page needs a lead copy under _pairs/ (see SKILL.md).
 dip = 0.5
 hold = 1.8
 
-[deck]
+[deck]             # only for the Figma route, FIGMA.md
 file = ""          # the Figma Slides file key from the deck URL: figma.com/slides/<key>/...
 template = ""      # id of the slide to clone for a new reel (title left, video right)
 # style = { width = 600 }   # title width; blue = { r = 0.078, g = 0.435, b = 1 }
