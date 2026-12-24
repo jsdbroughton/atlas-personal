@@ -10,9 +10,8 @@ motion; real product, real models; no music.
 
 Silent, beat-by-beat clips of one product idea each, made of the product's real UI on black,
 one video per slide. The toolkit is this folder (`atlas-personal/kits/product-vignettes`, in a
-public repo: changes go in by pull request). Event folders stay in the Speckle atlas root's
-`--code-experiments/`. The first one, `next-webinar-2026-12-08`, is the worked example: its
-`PLAN.md` has the history, its `vignettes/` the clips.
+public repo: changes go in by pull request). `example/` is a finished clip to match. An event gets
+a folder of its own outside this repo; in a Speckle atlas checkout that is `--code-experiments/<event>/`.
 
 Any agent with a shell and a browser it can drive can use this. Claude and Figma Slides are
 preferred because they are shown to work; neither is required.
@@ -38,7 +37,7 @@ python3 <toolkit>/vk.py init <event>/vignettes
 ```
 
 Copies `kit/` to `_kit/` ([@didimitrie](https://github.com/didimitrie)'s keynote-clips kit plus the N helpers), `lift/` to
-`_lift/`, `SOUL.md`, the brief and a `reels.toml` skeleton, writes `KIT` (the toolkit commit it came from)
+`_lift/`, `example/` to `_example/`, `SOUL.md`, the brief and a `reels.toml` skeleton, writes `KIT` (the toolkit commit it came from)
 and installs the renderer. Each event keeps its own kit snapshot, so an old event still renders
 the same after the toolkit changes. Fix kit bugs in the toolkit, not in an event's `_kit/`.
 
@@ -97,4 +96,4 @@ video is the right one and starts by itself.
 ## Done means
 
 Each reel built, its sheet signed off, placed, read back, notes typed, played in present mode,
-and the event's `reels.toml` and `PLAN.md` committed in the event repo.
+and the event's `reels.toml` committed in the event repo.
