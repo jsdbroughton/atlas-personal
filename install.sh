@@ -20,6 +20,8 @@ ln -sfn "$repo/skills/worktree-named-host/devstack" "$HOME/.local/bin/devstack"
 ln -sfn "$repo/bin/atlas-worktree-setup" "$HOME/.local/bin/atlas-worktree-setup"
 chmod +x "$repo/bin/budget-watch"
 ln -sfn "$repo/bin/budget-watch" "$HOME/.local/bin/budget-watch"
+chmod +x "$repo/bin/rag" "$repo/bin/rag-scan"
+ln -sfn "$repo/bin/rag" "$HOME/.local/bin/rag"
 chmod +x "$repo/skills/momus/scripts/review-engine.sh"
 
 # Point a harness's required filename at AGENTS.md. The repo keeps one file.
