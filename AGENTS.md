@@ -57,13 +57,40 @@ Edits to skills and scripts in the atlas-personal checkout reach `origin/main` a
 
 ## TDD
 
-If a new test unexpectedly passes on its first run, check that it ran and
-whether the behaviour already exists. If it's missing, fix the test until
-it fails for the expected reason. If it exists, temporarily break just that
-behaviour in an isolated local copy and rerun the test. Always restore the
-code. If the intended assertion didn't fail, fix the test and repeat.
-Confirm it passes again after restoration. If you can't safely run the
-check, say what remains unverified.
+When a new test passes on the first run and you expected it to fail,
+check that it ran and whether the behaviour exists. If it's missing,
+fix the test until it fails for the expected reason.
+
+If the behaviour exists, copy the new test into an isolated local copy
+of the pre-fix code and run it there. If that revision is unavailable,
+temporarily break just that behaviour in an isolated copy of the current
+code, run the test and always restore the copy. If the intended
+assertion didn't fail, fix the test and repeat. Rerun on the working
+implementation. Include the failing assertion and passing rerun in the
+evidence. If a safe check is impossible, report the gap.
+
+## Semantic diff
+
+Before staging or committing an implementation change or PR fix, load
+`semantic-diff`. A requested workflow authorises the commits it calls for.
+A preview alone is read-only. Honour single-commit rules and keep a paused
+ticket's work in one checkpoint commit.
+
+If the skill is unavailable, match the requested work to the staged
+changes against HEAD, unstaged changes against the index and relevant
+untracked files. For a preview, group those changes by purpose, show
+what each commit would include and stop. For a commit, pause before
+staging if the index holds unrelated work or scope is unclear. Stage only
+the intended hunks and check the full staged diff against that scope
+before each authorised commit. Preserve unrelated edits.
+
+## Worker briefs
+
+Copy the TDD and Semantic diff sections above into each brief for a
+worker who writes tests or commits changes, including PR fixes and
+checkpoints. Include the absolute path to `semantic-diff/SKILL.md` if
+the worker can read it. If the worker cannot load the skill, the copied
+rules cover the check.
 
 ## Budget watch
 

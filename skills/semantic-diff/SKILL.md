@@ -5,9 +5,10 @@ description: Group local Git changes by purpose. Use for a semantic diff, a comm
 
 # Semantic diff
 
-“Semantic diff” alone is a read-only preview. An explicit request to commit
-authorises the requested changes. Ask only when the scope is unclear or
-a split needs a decision. Follow the repository's commit and review rules.
+“Semantic diff” alone is a read-only preview. An explicit commit request
+or a requested workflow that calls for a commit authorises that step
+within its scope. Ask only when the scope is unclear or a split needs a
+decision. Follow the repository's commit and review rules.
 
 ## Find the reason for each change
 
