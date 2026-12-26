@@ -55,6 +55,16 @@ Edits to skills and scripts in the atlas-personal checkout reach `origin/main` a
 
 `main` shows that squash commit and nothing from the branch. Pass the squash subject and body yourself so the message stays free of agent attribution. `main` accepts a pull request only, and squash is the only merge method.
 
+## TDD
+
+If a new test unexpectedly passes on its first run, check that it ran and
+whether the behaviour already exists. If it's missing, fix the test until
+it fails for the expected reason. If it exists, temporarily break just that
+behaviour in an isolated local copy and rerun the test. Always restore the
+code. If the intended assertion didn't fail, fix the test and repeat.
+Confirm it passes again after restoration. If you can't safely run the
+check, say what remains unverified.
+
 ## Budget watch
 
 A prompt hook runs `budget-watch` in Claude, Codex and Grok. It reads the shared Claude, Codex and Grok quota pools, and at the handoff, switch or 100% line it writes a handoff file under `~/.local/state/budget-watch/handoffs/`.
