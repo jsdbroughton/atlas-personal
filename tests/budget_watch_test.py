@@ -107,6 +107,21 @@ class BudgetWatch(unittest.TestCase):
         p = self.status({"meters": meters(claude=20, codex=20, grok=20), "live": {}})["pick"]
         self.assertEqual(p["next"], "claude")
 
+    def test_grok_beats_codex_even_with_less_headroom(self):
+        # codex has far more reported headroom (20% used) than grok (60% used), but codex's
+        # commercial plan quota is much smaller in practice, so grok wins anyway.
+        p = self.status({"meters": meters(codex=20, grok=60), "live": {}})["pick"]
+        self.assertEqual(p["next"], "grok")
+        codex, grok = self.room(p, "codex"), self.room(p, "grok")
+        self.assertTrue(codex["has_room"] and grok["has_room"])
+        self.assertGreater(codex["left"], grok["left"])
+
+    def test_claudes_own_ranking_against_codex_is_unaffected_by_grok(self):
+        # claude (40 used) has more headroom than codex (20 used) has more than grok (60 used);
+        # demoting codex below grok must not let grok or codex leapfrog claude.
+        p = self.status({"meters": meters(claude=40, codex=20, grok=60), "live": {}})["pick"]
+        self.assertEqual(p["next"], "claude")
+
     def test_headroom_uses_tightest_window(self):
         # weekly is fine, 5-hour is at 89 of 92: 3 left, so codex (35 left) wins
         p = self.status({"meters": meters(claude=10, claude_5h=89, codex=50), "live": {}})["pick"]
