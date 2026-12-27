@@ -342,6 +342,11 @@ def room_text(r):
 def pick(snap):
     rooms = [headroom(snap, a) for a in AGENTS]
     ranked = [r for r in rooms if r["has_room"]]
+    # codex's reported headroom doesn't reflect its commercial plan's much smaller
+    # real ceiling, so it never outranks grok when grok also has room; this stays a
+    # plain headroom order otherwise, so it can't cycle against claude's ranking.
+    if any(r["agent"] == "grok" for r in ranked):
+        ranked = [r for r in ranked if r["agent"] != "codex"]
     ranked.sort(key=lambda r: (-r["left"], AGENTS.index(r["agent"])))
     choice = ranked[0]["agent"] if ranked else None
     parts = [f"{r['agent']}: no meter, skipped" if r["has_room"] is None else room_text(r) for r in rooms]
