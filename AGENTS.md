@@ -69,6 +69,21 @@ assertion didn't fail, fix the test and repeat. Rerun on the working
 implementation. Include the failing assertion and passing rerun in the
 evidence. If a safe check is impossible, report the gap.
 
+## Shift left
+
+When a mistake gets caught after the fact — in review, in testing, by a
+user — fix it, then fix the process that let it through. Ask what could
+have caught it earlier and add that: a type or lint rule first where one
+applies, otherwise a test that fails without the fix. A line in AGENTS.md
+is a request; a failing build is a check. For a design-level risk (for
+example concurrency), check the design itself before there is code, with
+whatever tool fits that design. Show the check failing without the fix,
+same evidence bar as TDD above.
+
+Once a check covers something an AGENTS.md line was carrying, delete that
+line. Keep AGENTS.md for what no check can cover: project context and
+subjective calls.
+
 ## Semantic diff
 
 Before staging or committing an implementation change or PR fix, load
@@ -86,8 +101,8 @@ before each authorised commit. Preserve unrelated edits.
 
 ## Worker briefs
 
-Copy the TDD and Semantic diff sections above into each brief for a
-worker who writes tests or commits changes, including PR fixes and
+Copy the TDD, Shift left and Semantic diff sections above into each brief
+for a worker who writes tests or commits changes, including PR fixes and
 checkpoints. Include the absolute path to `semantic-diff/SKILL.md` if
 the worker can read it. If the worker cannot load the skill, the copied
 rules cover the check.
