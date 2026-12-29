@@ -128,11 +128,12 @@ picks **FE-only → remote API** vs **full local stack**.
    (0600), and revokes the token it replaces. The frontend's `mise.local.toml`
    gets `NODE_OPTIONS=--import=…/devstack-authn.mjs` and
    `DEVSTACK_AUTHN_FILE`. That preload gives a page load on the named host
-   with no `authn` cookie the token as `authn`, after checking with the API
-   that the token still works. Loopback requests only, and never over an
-   existing cookie. No password is typed and no agent sets a cookie: an
-   agent just opens the host. A re-mint needs no restart; adding the
-   preload needs one restart of `dev:frontend-3`.
+   the token as `authn` whenever it has no `authn` cookie, or one the API no
+   longer accepts — including a previous owner's cookie on a recycled
+   numbered host — after checking with the API that this worktree's own
+   token still works. Loopback requests only. No password is typed and no
+   agent sets a cookie: an agent just opens the host. A re-mint needs no
+   restart; adding the preload needs one restart of `dev:frontend-3`.
 
    - To test sign-in, sign-out or another user, open any page with
      `?devstack-signin=off` (it stays off on that host) and `?devstack-signin=on`

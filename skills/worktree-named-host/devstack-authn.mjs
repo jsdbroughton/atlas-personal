@@ -1,7 +1,10 @@
 // Preloaded into a worktree's frontend dev server (NODE_OPTIONS=--import, written by
 // `devstack signin`). A page load on the worktree's named host that arrives without an
-// `authn` cookie gets one holding the dev account's token, so every named host starts
-// signed in. Loopback requests only; `?devstack-signin=off` stops it for that host.
+// `authn` cookie, or with one the API no longer accepts, gets one holding the dev
+// account's token, so every named host starts signed in. A numbered host recycles
+// across worktrees, so a page can still carry a previous owner's cookie; that is the
+// "no longer accepted" case, not just a missing one. Loopback requests only;
+// `?devstack-signin=off` stops it for that host.
 import http from 'node:http'
 import { readFileSync, statSync } from 'node:fs'
 
@@ -79,7 +82,7 @@ const wanted = (req, host) => {
   return {
     switchTo,
     off: switchTo !== 'on' && jar[OFF] === 'off',
-    signedIn: !!jar.authn
+    existing: jar.authn ? decodeURIComponent(jar.authn) : null
   }
 }
 
@@ -104,7 +107,11 @@ if (file && base && api) {
 async function sign(want, res) {
   if (want.switchTo === 'off') appendCookie(res, `${OFF}=off; Path=/; SameSite=Lax`)
   if (want.switchTo === 'on') appendCookie(res, `${OFF}=; Path=/; Max-Age=0`)
-  const token = !want.off && !want.signedIn && want.switchTo !== 'off' && readToken()
+  if (want.off || want.switchTo === 'off') return
+  // A cookie a previous owner of this (recycled) host left behind fails here the
+  // same as a missing or revoked one; both fall through to this worktree's token.
+  if (want.existing && (await accepted(want.existing))) return
+  const token = readToken()
   if (token && (await accepted(token))) {
     appendCookie(
       res,
