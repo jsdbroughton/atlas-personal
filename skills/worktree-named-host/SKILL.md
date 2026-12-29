@@ -27,10 +27,26 @@ picks **FE-only → remote API** vs **full local stack**.
    the repo defines it). Done when cwd is that worktree on branch `<user>/<name>`
    and `git status -sb` does not show `...origin/<base>`.
 
-2. **Named host (only when `packages/frontend-3` exists).** Pick a short DNS
-   label from the ticket slug (lowercase, no dots), unique among running
-   worktrees — e.g. `fea799`, `peq`. Browse host is `<short>.localhost`.
-   Never reuse another live worktree’s host. Write or merge
+2. **Named host (only when `packages/frontend-3` exists).** Default: `devstack
+   host use` (run in the worktree) gives this worktree a numbered host from a
+   fixed pool of `HOST_POOL_SIZE` (12 as shipped), printing `<N>.localhost` —
+   e.g. `7.localhost`. Re-running it in the same worktree reuses the same
+   number. This is deliberate: a small, stable set of hostnames means saved
+   browser/password-manager logins stop piling up a new never-seen-before
+   entry per ticket. `devstack use`/`fork` (step 4 below) call this
+   automatically when no `--host` is given, so this step rarely needs its own
+   command — it exists for FE-only mode, which doesn't call `devstack use`.
+
+   A number recycles once its worktree is gone (`devstack prune`), unless
+   pinned. Only user-initiated work gets a namespaced, ticket-slug host
+   instead of a number: pass `devstack use --host <short>` / `devstack fork
+   <name> --host <short>` (lowercase, no dots, e.g. `fea799`) when asked for
+   one by name, or when something outside devstack's bookkeeping needs that
+   exact label. Pin a number when a worktree must keep it across a gap in
+   work — e.g. an OAuth app's registered callback URL depends on this exact
+   host staying put: `devstack host pin <N> --reason '<why>'`, and
+   `devstack host unpin <N>` once it no longer needs to. `devstack host ls`
+   shows the pool: which numbers are live, pinned, or free. Write or merge
    `packages/frontend-3/mise.local.toml` (gitignored `*.local.toml`; seed may
    have copied secrets from the main checkout — keep those, only set the keys
    below).
@@ -71,14 +87,18 @@ picks **FE-only → remote API** vs **full local stack**.
    | `devstack fork <short>` | copy the base (database and bucket) into a new stack on its own ports and point this worktree at it |
    | `devstack stop <stack>` | stop containers, keep data |
    | `devstack drop <fork> --yes` | delete a fork and its data; ask the user first |
-   | `devstack prune` | delete forks whose worktree is gone, revoke their sign-in tokens |
+   | `devstack prune` | delete forks whose worktree is gone, revoke their sign-in tokens, free non-pinned host numbers |
    | `devstack signin [--email <dev account>]` | start this worktree's named host signed in (below) |
+   | `devstack host use\|ls\|pin <N> --reason '…'\|unpin <N>` | the numbered host pool (step 2 above) |
 
    | Stack | Postgres | Valkey | Garage | API | FE | Browse |
    | --- | --- | --- | --- | --- | --- | --- |
-   | `app` | 5432 | 6379 | 9000 | 3000 | 8081 | `<short>.localhost:8080` (ingress) |
-   | `next` | 5433 | 6380 | 9001 | 3010 | 8091 | `<short>.localhost:8091` |
-   | forks, slot N | 5500+N | 6500+N | 9100+N | 3100+N | 8200+N | `<short>.localhost:8200+N` |
+   | `app` | 5432 | 6379 | 9000 | 3000 | 8081 | `<host>.localhost:8080` (ingress) |
+   | `next` | 5433 | 6380 | 9001 | 3010 | 8091 | `<host>.localhost:8091` |
+   | forks, slot N | 5500+N | 6500+N | 9100+N | 3100+N | 8200+N | `<host>.localhost:8200+N` |
+
+   `<host>` is the number from step 2 unless `--host <short>` asked for a
+   namespaced one; either way it's independent of the fork's own port slot N.
 
    `use` refuses a database holding migrations the checkout lacks, a base for
    a branch that adds migrations, and a stack another backend is connected
@@ -122,15 +142,16 @@ picks **FE-only → remote API** vs **full local stack**.
    - A worktree branch whose server lacks `esmLoader.js` or
      `modules/auth/tests/helpers/tokens.ts` prints a warning and stays signed out.
 
-   **FE-only:** set `HOST = "<short>.localhost"` and a free `PORT` (`8300+`)
-   in `packages/frontend-3/mise.local.toml`, `NUXT_PUBLIC_BASE_URL =
-   "http://<short>.localhost:<PORT>"`, and `NUXT_PUBLIC_API_ORIGIN` to the
+   **FE-only:** get the host from `devstack host use` (step 2), then set
+   `HOST = "<host>.localhost"` and a free `PORT` (`8300+`) in
+   `packages/frontend-3/mise.local.toml`, `NUXT_PUBLIC_BASE_URL =
+   "http://<host>.localhost:<PORT>"`, and `NUXT_PUBLIC_API_ORIGIN` to the
    remote of this era or the running local server. Don't restart or
    reconfigure a server another worktree owns. Its post-login redirect goes
    to its own `FRONTEND_ORIGIN`; sign in there once or use a token.
 
    Done when no other listener owns the FE port. Hand-back URL uses
-   `<short>.localhost`, never bare `127.0.0.1`.
+   `<host>.localhost`, never bare `127.0.0.1`.
 
 5. **Vite `allowedHosts`.** In `packages/frontend-3/nuxt.config.ts`, ensure
    the `NUXT_PUBLIC_BASE_URL` hostname is allowed. Prefer the `baseUrlHost`
@@ -139,15 +160,15 @@ picks **FE-only → remote API** vs **full local stack**.
    pattern is missing, add it (do not hardcode one ticket's host). Done when
    a `mise run` / Nuxt boot with the new `BASE_URL` does not reject the Host.
    Vite accepts `localhost` and every `*.localhost` subdomain by default, so a
-   `<short>.localhost` host needs no change. Boot first, and edit
-   `nuxt.config.ts` only for a host outside `.localhost` or when the boot
-   reports a blocked host.
+   `<host>.localhost` host needs no change, numbered or namespaced. Boot
+   first, and edit `nuxt.config.ts` only for a host outside `.localhost` or
+   when the boot reports a blocked host.
 
-6. **Hand-back.** Tell the human the browse URL (`http://<short>.localhost:…`),
+6. **Hand-back.** Tell the human the browse URL (`http://<host>.localhost:…`),
    the API target (remote host or local stack), and for a local server the
-   stack name and its ports. The browse URL uses
-   `<short>.localhost`. It opens signed in (`devstack signin`); without a dev
-   account set, sign in once on that host.
+   stack name and its ports. The browse URL uses `<host>.localhost`. It opens
+   signed in (`devstack signin`); without a dev account set, sign in once on
+   that host.
 
 7. **Share on the tailnet (only when asked).** Do this only when the user
    asks for a tailnet, shareable or phone URL. Never by default: the URL
@@ -167,7 +188,7 @@ picks **FE-only → remote API** vs **full local stack**.
      in the package's gitignored `mise.local.toml` and restart the dev
      server. Do not add the host to a tracked config.
    - frontend-3 sign-in sends the browser back to `NUXT_PUBLIC_BASE_URL`,
-     which is the `<short>.localhost` host, so a tailnet visitor cannot sign
+     which is the `<host>.localhost` host, so a tailnet visitor cannot sign
      in through it. Say so when the shared page needs an account. Sandboxes
      and pages that need no sign-in work as they are.
 
@@ -261,5 +282,6 @@ After the stop, and only in **close down and clean up**:
   from the local schema on boot. That diff is not part of the ticket. Leave
   it out of commits unless the ticket changed the schema.
 - A worktree of the atlas root needs `descope-connectors <worktree path>` once, so its sessions start without the unused claude.ai connectors.
-- Never point a new worktree at another live worktree’s named host (e.g. do not
-  reuse `peq.localhost` for an `fea*` ticket).
+- A live worktree's numbered host is never handed to another worktree —
+  `devstack host use` enforces that; a namespaced (`--host <short>`) one is on
+  the honour system, same as before.

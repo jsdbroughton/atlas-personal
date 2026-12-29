@@ -5,6 +5,8 @@ A stack is Postgres + Valkey + Garage in its own compose project. See SKILL.md.
 """
 
 import argparse
+import contextlib
+import fcntl
 import json
 import os
 import re
@@ -12,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 REPOS = {"app": "speckle-server-internal", "next": "speckle-next"}
@@ -31,6 +34,7 @@ BASES = {
 SERVICES = ["postgres", "redis", "garage"]
 PORT_KEYS = ["pg", "redis", "s3", "api", "fe"]
 STATE = Path.home() / ".local/state/devstack"
+HOST_POOL_SIZE = 12  # named hosts 1..N; a saved login only ever sees this many origins
 RCLONE = "rclone/rclone:1"
 AWS = "amazon/aws-cli:2.37.7"
 BUCKET = "speckle-server"
@@ -90,6 +94,90 @@ def load_state():
 def save_state(state):
     STATE.mkdir(parents=True, exist_ok=True)
     (STATE / "stacks.json").write_text(json.dumps(state, indent=2) + "\n")
+
+
+@contextlib.contextmanager
+def hosts_lock():
+    """Serialize host-pool read-modify-write across concurrent `devstack` processes."""
+    STATE.mkdir(parents=True, exist_ok=True)
+    fd = os.open(STATE / "hosts.lock", os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+
+
+def load_hosts():
+    f = STATE / "hosts.json"
+    return json.loads(f.read_text()) if f.is_file() else {}
+
+
+def save_hosts(hosts):
+    STATE.mkdir(parents=True, exist_ok=True)
+    (STATE / "hosts.json").write_text(json.dumps(hosts, indent=2) + "\n")
+
+
+def host_live(entry):
+    return Path(entry["owner"]).exists()
+
+
+def host_owned_by(hosts, root):
+    return next((n for n, e in hosts.items() if e["owner"] == str(root)), None)
+
+
+def allocate_host(root):
+    """Give this worktree root a numbered host, reusing one it already owns.
+
+    A number is free when its entry is missing, or its owner worktree is gone
+    and it is not pinned. Pinned-but-dead entries stay reserved until unpinned
+    (`devstack host unpin`) — e.g. an OAuth callback URL still points at it.
+    """
+    with hosts_lock():
+        hosts = load_hosts()
+        owned = host_owned_by(hosts, root)
+        if owned:
+            return owned
+        for n in range(1, HOST_POOL_SIZE + 1):
+            key = str(n)
+            entry = hosts.get(key)
+            if entry and (host_live(entry) or entry.get("pinned")):
+                continue
+            hosts[key] = dict(
+                owner=str(root),
+                pinned=False,
+                pinReason=None,
+                assignedAt=datetime.now(timezone.utc).isoformat(),
+            )
+            save_hosts(hosts)
+            return key
+    holders = "\n".join(
+        f"  {n}: {e['owner']}{' (pinned: ' + e['pinReason'] + ')' if e.get('pinned') and e.get('pinReason') else ' (pinned)' if e.get('pinned') else ''}"
+        for n, e in sorted(hosts.items(), key=lambda kv: int(kv[0]))
+    )
+    die(f"no free named host in the pool of {HOST_POOL_SIZE}:\n{holders}")
+
+
+def claim_host(root, label):
+    """Register an explicit --host that falls in the pool's numeric range, so
+    bookkeeping (and recycling) still sees it. A non-numeric or out-of-range
+    label bypasses the pool entirely, as before."""
+    if not re.fullmatch(r"[0-9]+", label) or not (1 <= int(label) <= HOST_POOL_SIZE):
+        return label
+    with hosts_lock():
+        hosts = load_hosts()
+        entry = hosts.get(label)
+        if entry and host_live(entry) and entry["owner"] != str(root):
+            die(f"host '{label}' is held by {entry['owner']} (devstack host ls)")
+        hosts[label] = dict(
+            owner=str(root),
+            pinned=(entry or {}).get("pinned", False),
+            pinReason=(entry or {}).get("pinReason"),
+            assignedAt=datetime.now(timezone.utc).isoformat(),
+        )
+        save_hosts(hosts)
+    return label
 
 
 def stack(name):
@@ -477,11 +565,9 @@ def attach(s, co, host):
         seeded = co.root != co.main and read_env(fe).get(
             "NUXT_PUBLIC_BASE_URL"
         ) == inherited.get("NUXT_PUBLIC_BASE_URL")
-        host = (
-            current[1]
-            if current and not seeded
-            else re.sub(r"[^a-z0-9]+", "-", co.root.name.lower()).strip("-")[:20]
-        )
+        host = current[1] if current and not seeded else allocate_host(co.root)
+    else:
+        host = claim_host(co.root, host)
     name = f"{host}.localhost"
     if s["name"] == "app":
         fe_url = api_url = f"http://{name}:8080"
@@ -802,10 +888,77 @@ def prune():
             continue
         destroy(s)
         print(f"removed fork '{name}' (worktree {s['owner']} is gone)")
+    with hosts_lock():
+        hosts = load_hosts()
+        for n, entry in list(hosts.items()):
+            if host_live(entry):
+                continue
+            if entry.get("pinned"):
+                print(
+                    f"kept pinned host '{n}' (worktree {entry['owner']} is gone): "
+                    f"{entry.get('pinReason') or 'no reason given'}"
+                )
+                continue
+            del hosts[n]
+            print(f"freed host '{n}' (worktree {entry['owner']} is gone)")
+        save_hosts(hosts)
 
 
 def cmd_prune(_):
     prune()
+
+
+def cmd_host_use(_):
+    root = Checkout().root
+    n = allocate_host(root)
+    print(f"{n}.localhost")
+
+
+def cmd_host_ls(_):
+    hosts = load_hosts()
+    if not hosts:
+        print(f"pool of {HOST_POOL_SIZE}, nothing assigned yet")
+        return
+    for n in sorted(hosts, key=int):
+        e = hosts[n]
+        live = "live" if host_live(e) else "worktree gone"
+        pin = f", pinned ({e['pinReason']})" if e.get("pinned") and e.get("pinReason") else ", pinned" if e.get("pinned") else ""
+        print(f"{n:>2}.localhost  {e['owner']}  [{live}{pin}]")
+    free = HOST_POOL_SIZE - sum(
+        1 for e in hosts.values() if host_live(e) or e.get("pinned")
+    )
+    print(f"{free} free of {HOST_POOL_SIZE}")
+
+
+def cmd_host_pin(a):
+    root = Checkout().root
+    with hosts_lock():
+        hosts = load_hosts()
+        entry = hosts.get(a.number)
+        if not entry or entry["owner"] != str(root):
+            die(f"this worktree does not hold host '{a.number}' (devstack host use)")
+        entry["pinned"] = True
+        entry["pinReason"] = a.reason
+        save_hosts(hosts)
+    print(f"{a.number}.localhost pinned: {a.reason or 'no reason given'}")
+
+
+def cmd_host_unpin(a):
+    root = Checkout().root
+    with hosts_lock():
+        hosts = load_hosts()
+        entry = hosts.get(a.number)
+        if not entry:
+            die(f"host '{a.number}' is not assigned")
+        if host_live(entry) and entry["owner"] != str(root) and not a.force:
+            die(
+                f"host '{a.number}' is held by {entry['owner']}; "
+                "run this from that worktree, or pass --force"
+            )
+        entry["pinned"] = False
+        entry["pinReason"] = None
+        save_hosts(hosts)
+    print(f"{a.number}.localhost unpinned")
 
 
 def cmd_ls(_):
@@ -899,6 +1052,26 @@ def main():
     c.add_argument("stack")
     c.add_argument("--yes", action="store_true")
     c.set_defaults(fn=cmd_drop)
+    host = sub.add_parser(
+        "host", help=f"numbered host pool (1..{HOST_POOL_SIZE}) for saved logins"
+    )
+    hsub = host.add_subparsers(dest="hostcmd", required=True)
+    hsub.add_parser(
+        "use", help="give this worktree a numbered host, reusing one it already holds"
+    ).set_defaults(fn=cmd_host_use)
+    hsub.add_parser("ls", help="pool status").set_defaults(fn=cmd_host_ls)
+    c = hsub.add_parser(
+        "pin", help="keep a number reserved after this worktree is removed"
+    )
+    c.add_argument("number")
+    c.add_argument("--reason", help="why it must stay this number (e.g. a callback URL)")
+    c.set_defaults(fn=cmd_host_pin)
+    c = hsub.add_parser("unpin", help="let a pinned number recycle again")
+    c.add_argument("number")
+    c.add_argument(
+        "--force", action="store_true", help="unpin a number a live worktree still holds"
+    )
+    c.set_defaults(fn=cmd_host_unpin)
     a = p.parse_args()
     a.fn(a)
 
