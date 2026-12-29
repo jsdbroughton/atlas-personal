@@ -58,6 +58,15 @@ separate from the everyday browser and from a worktree's named host — check
 it is signed in to the targets a capture needs before trusting the frames it
 produces.
 
+A script that opens a tab against that CDP port still steals focus — macOS
+activates the Brave window whenever something hits the HTTP convenience
+endpoint (`PUT /json/new`), even on the dedicated profile, even while
+Jonathon is working somewhere else. Open the tab over the browser's own
+websocket instead, with `Target.createTarget` and `background: true`; that
+does not activate the window. Claude in Chrome's own tools already do this
+(they go through the extension's `chrome.tabs` API, not the HTTP endpoint),
+so this only matters for a script talking to CDP directly.
+
 ## atlas-personal
 
 Edits to skills and scripts in the atlas-personal checkout reach `origin/main` as one squash commit from a pull request, before the hand-back. Use the same path when the session is doing the work on its own and nobody else will review.
