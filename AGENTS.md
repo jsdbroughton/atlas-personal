@@ -38,6 +38,26 @@ through the password-manager flow so the values never pass through chat
 available). A browser a script launches (Playwright, a recorder) reaches a
 named host signed in the same way.
 
+## Screenshot and browser-debugging profile
+
+Screenshots, CDP, and other remote-debugging work use the dedicated automation
+Brave, never the everyday one. The everyday Brave has no debug port open; a
+script or tool that opens one against it, or that hardcodes the everyday
+Brave's profile or default debug port, makes Brave show a "Allow remote
+debugging?" confirmation there on every attach, in front of whatever Jonathon
+is doing.
+
+The dedicated profile: `~/.brave-agent` (user-data-dir), remote debugging
+port `9223`, launched via `~/Applications/Orca Automation.app` (its own
+distinct name and icon, so it's never mistaken for the everyday browser). If
+a repo's screenshot or CDP script hardcodes the everyday browser's port or
+profile, point it at the dedicated one instead of leaving it as the default;
+raise fixing the script's default with whoever owns it rather than patching
+around it every run. The dedicated profile has its own sign-in state,
+separate from the everyday browser and from a worktree's named host — check
+it is signed in to the targets a capture needs before trusting the frames it
+produces.
+
 ## atlas-personal
 
 Edits to skills and scripts in the atlas-personal checkout reach `origin/main` as one squash commit from a pull request, before the hand-back. Use the same path when the session is doing the work on its own and nobody else will review.
