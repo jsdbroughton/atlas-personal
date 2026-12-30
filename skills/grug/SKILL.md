@@ -59,7 +59,8 @@ ChatGPT through the `codex` command. `GRUG_ENGINE` forces one provider.
 
 ## Rounds
 
-Two rounds on one subject, then an arbiter rules once: `SETTLED` or `ASK`.
+Three rounds on one subject in a session, then an arbiter rules once:
+`SETTLED` or `ASK`.
 Make the `TAKE` changes, leave the `DROP` ones, and continue without another
 pass. On `ASK`, put its one question to the person and carry on with the rest.
 Set `REVIEW_STAGE=built` when the built result goes in. Set `REVIEW_AGAIN=1`

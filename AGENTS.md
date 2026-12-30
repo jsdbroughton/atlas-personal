@@ -289,9 +289,9 @@ When a step in that kind of task is stopped this way, do not retry the same step
 ## When a critic is not satisfied
 
 A verdict short of a pass is not a gate to retry until it opens. Fix what is
-material, or decline it with the reason in the material, and send it once more.
-The commands count the rounds: after two on one subject the next call goes to
-an arbiter, which rules once.
+material, or decline it with the reason in the material, and send it again.
+The commands count the rounds for this session in this worktree: after three on
+one subject the next call goes to an arbiter, which rules once.
 
 - `SETTLED` → make the `TAKE` changes, leave the `DROP` ones, and continue.
   That critic does not see it again.
@@ -300,7 +300,8 @@ an arbiter, which rules once.
 
 A later call on the same subject prints the ruling and runs no model. Do not
 reword the material to get a fresh review. Set `REVIEW_STAGE=built` on the
-command when the built result goes in, which has its own two rounds. Set
+command when the built result goes in, which has its own three rounds. After a
+ruling on the plan, changed work starts them without the setting. Set
 `REVIEW_AGAIN=1` only when the person asks for another review.
 
 ## Where the passes do not run
