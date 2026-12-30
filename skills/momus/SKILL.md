@@ -48,3 +48,11 @@ The command reviews with the same provider that called it. A Grok session
 uses Grok, a Claude session uses Claude, and a ChatGPT session uses
 ChatGPT through the `codex` command. `MOMUS_ENGINE` forces one provider.
 `momus --prompt` prints the review prompt and runs no engine.
+
+## Rounds
+
+Two rounds on one subject, then an arbiter rules once: `SETTLED` or `ASK`.
+Make the `TAKE` changes, leave the `DROP` ones, and continue without another
+pass. On `ASK`, put its one question to the person and carry on with the rest.
+Set `REVIEW_STAGE=built` when the built result goes in. Set `REVIEW_AGAIN=1`
+only when the person asks for another review.

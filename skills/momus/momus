@@ -77,6 +77,8 @@ PROCEED | REVISE | HALT
 - REVISE: A material weakness should be addressed before continuing.
 - HALT: A foundational problem makes the current direction unsafe or wasteful.
 
+A point the author can fix in passing, such as wording, a label or a number to state, is a note. List notes under PROCEED; they are not a reason for REVISE.
+
 If there are no material issues, say so. Do not invent minor criticism to justify the review.
 EOF
 

@@ -15,6 +15,10 @@
 #   claude   opus           ~/.claude/settings.json model alias
 #   codex    gpt-5.6-sol    ~/.codex/config.toml model
 #
+# momus, ariadne and grug get two rounds on one subject, then arbiter.md rules
+# once and later calls print that ruling (rounds.py). REVIEW_STAGE=built starts
+# the count for the built result. REVIEW_AGAIN=1 reviews afresh.
+#
 # REVIEW_DRY=1 prints the caller and the provider and does not run a model.
 # MOMUS_ENGINE / GRUG_ENGINE / ARIADNE_ENGINE / LACON_ENGINE forces one
 # provider. `chatgpt` is the same provider as `codex`.
@@ -271,6 +275,36 @@ review_run() {
     return 2
   fi
 
+  # Lacon already ends in one pass, and rag is a safety gate that no arbiter may
+  # settle. A ledger that fails must not stop a review.
+  local here asked="$MATERIAL" home="$PWD" stage="${REVIEW_STAGE:-plan}"
+  local kind=review plan="" action="" context="" counted=""
+  case "$NAME" in momus|ariadne|grug) counted=1 ;; esac
+  here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  if [[ -n "$counted" ]]; then
+    plan="$(printf '%s' "$asked" | python3 "$here/rounds.py" start --name "$NAME" \
+      --dir "$home" --stage "$stage" ${REVIEW_AGAIN:+--again})" || plan=""
+    action="${plan%%$'\n'*}"
+    context="${plan#*$'\n'}"
+  fi
+  case "$action" in
+    closed)
+      echo "$NAME: already ruled on, so no review was run. Act on this ruling and continue. For the built result, set REVIEW_STAGE=built." >&2
+      printf '%s\n' "$context"
+      return 0
+      ;;
+    rule)
+      echo "$NAME: two rounds without a pass, so the arbiter rules. Make its TAKE changes and continue without another pass." >&2
+      kind=ruling
+      PROMPT="$(cat "$here/arbiter.md")"
+      MATERIAL="$context"
+      ;;
+    "review 2")
+      PROMPT="$PROMPT$(printf '\n\n'; cat "$here/round-two.md")"
+      MATERIAL="$asked$context"
+      ;;
+  esac
+
   REVIEW_WORKDIR="$(mktemp -d)"
   REVIEW_OUT="$(mktemp)"
   # shellcheck disable=SC2064
@@ -288,6 +322,12 @@ review_run() {
   echo "$NAME: trying $engine $model" >&2
   if review_run_one "$engine" "$model" "$PROMPT"; then
     echo "$NAME: reviewed by $engine $model" >&2
+    if [[ -n "$counted" ]]; then
+      printf '%s' "$asked" | python3 "$here/rounds.py" record --name "$NAME" \
+        --dir "$home" --stage "$stage" --kind "$kind" ${REVIEW_AGAIN:+--again} \
+        --output "$REVIEW_OUT" ||
+        echo "$NAME: this round was not recorded" >&2
+    fi
     cat "$REVIEW_OUT"
     return 0
   fi
