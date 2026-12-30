@@ -41,7 +41,8 @@ picks **FE-only → remote API** vs **full local stack**.
    `devstack` puts `#<label>` on every host it prints, so a person can tell
    the numbers apart: the ticket id from the worktree directory or branch
    name, else the directory name. It is a hint for the reader, not part of
-   the address. Never put it in `HOST`, a `*_URL` or any other config.
+   the address. Never put it in `HOST` or a `*_URL`. The one place it goes
+   in config is `DEVSTACK_HOST_LABEL`, for the tab title and notch (step 4).
 
    A number recycles once its worktree is gone (`devstack prune`), unless
    pinned. Only user-initiated work gets a namespaced, ticket-slug host
@@ -132,8 +133,8 @@ picks **FE-only → remote API** vs **full local stack**.
    that account through the worktree's own server code, in the worktree's
    stack database, stores it at `~/.local/state/devstack/tokens/<host>.json`
    (0600), and revokes the token it replaces. The frontend's `mise.local.toml`
-   gets `NODE_OPTIONS=--import=…/devstack-authn.mjs` and
-   `DEVSTACK_AUTHN_FILE`. That preload gives a page load on the named host
+   gets `NODE_OPTIONS=--import=…/devstack-authn.mjs`,
+   `DEVSTACK_AUTHN_FILE` and `DEVSTACK_HOST_LABEL`. That preload gives a page load on the named host
    the token as `authn` whenever it has no `authn` cookie, or one the API no
    longer accepts — including a previous owner's cookie on a recycled
    numbered host — after checking with the API that this worktree's own
@@ -148,6 +149,21 @@ picks **FE-only → remote API** vs **full local stack**.
      from nginx, not loopback). Sign in there with 1Password.
    - A worktree branch whose server lacks `esmLoader.js` or
      `modules/auth/tests/helpers/tokens.ts` prints a warning and stays signed out.
+
+   **Label in the page.** The same preload puts the label in front of the tab
+   title, `ENG-12550 · Projects | Speckle`, and in a small notch on the
+   window's bottom edge, right of the Nuxt devtools pill. Both stay through
+   redirects and in-app navigation. These are the only exceptions to keeping
+   the label out of the app; add no others.
+
+   - No label, or the previous ticket's after a branch change: run `devstack
+     signin` in that worktree, then restart its `dev:frontend-3`. Hosts the sign-in
+     does not cover, and FE-only mode, have no label in the page; `devstack
+     host ls` maps their numbers to tickets.
+   - Leave the notch in review screenshots. For documentation or customer
+     captures run `document.getElementById('devstack-notch')?.remove()` after
+     each page load, before the capture. A browser launched from a Playwright
+     script never shows it; `playwright-cli` and Speckle Test Pilot do.
 
    **FE-only:** get the host from `devstack host use` (step 2), then set
    `HOST = "<host>.localhost"` and a free `PORT` (`8300+`) in
@@ -175,9 +191,9 @@ picks **FE-only → remote API** vs **full local stack**.
 6. **Hand-back.** Tell the human the browse URL, the API target (remote host
    or local stack), and for a local server the stack name and its ports.
 
-   Keep the label `devstack` printed on the URL. frontend-3 drops it when `/`
-   redirects and when the person navigates, so where the work is on one page,
-   link that page: `http://7.localhost:8207/projects/<id>#ENG-12550`. Leave
+   Keep the label `devstack` printed on the URL. frontend-3 drops it from the
+   URL when `/` redirects and when the person navigates; the tab title keeps
+   it. Where the work is on one page, link that page: `http://7.localhost:8207/projects/<id>#ENG-12550`. Leave
    it off a URL that already has a `#`, such as a viewer link: that one holds
    app state.
 
