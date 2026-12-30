@@ -141,7 +141,7 @@ def host_label(root):
 
 
 def labelled(address, root):
-    """An address as a person sees it. Print only: config and tokens take it bare."""
+    """An address as a person sees it. Print only: hosts and URLs in config stay bare."""
     return f"{address}#{host_label(root)}"
 
 
@@ -712,6 +712,7 @@ def signin(s, co, host):
     return {
         "NODE_OPTIONS": f"{flags} --import={HERE / 'devstack-authn.mjs'}".strip(),
         "DEVSTACK_AUTHN_FILE": str(path),
+        "DEVSTACK_HOST_LABEL": host_label(co.root),
     }
 
 
@@ -739,7 +740,7 @@ def cmd_signin(a):
     if not running(s):
         die(f"'{s['name']}' is not running: devstack up {s['name']}")
     write_env(fe, {**block_env(fe), **signin(s, co, m[1])})
-    print("(Re)start this worktree's dev:frontend-3 once to load the sign-in preload.")
+    print("(Re)start this worktree's dev:frontend-3 to load the sign-in preload and label.")
 
 
 def cmd_up(a):

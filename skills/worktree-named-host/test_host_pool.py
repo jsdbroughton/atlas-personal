@@ -204,6 +204,23 @@ class HostLabelTest(unittest.TestCase):
         self.assertEqual(fe["HOST"], "1.localhost")
         self.assertEqual(fe["NUXT_PUBLIC_BASE_URL"], "http://1.localhost:8201")
 
+    def test_signin_hands_the_frontend_its_label(self):
+        root = self.root("eng-12550-units")
+        for d in ("packages/server", "packages/frontend-3"):
+            (root / d).mkdir(parents=True)
+        (root / "packages/server/esmLoader.js").touch()
+        self.d.TOKENS = self.tmp / "tokens"
+        minted = SimpleNamespace(returncode=0, stdout='{"token": "t"}\n', stderr="")
+        co = SimpleNamespace(root=root)
+        with (
+            mock.patch.object(self.d, "load_config", lambda: {"email": "a@b.c"}),
+            mock.patch.object(self.d.subprocess, "run", return_value=minted),
+            mock.patch.object(self.d, "host_label", lambda r: f"label of {r.name}"),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            env = self.d.signin({"name": "fork"}, co, "1.localhost")
+        self.assertEqual(env["DEVSTACK_HOST_LABEL"], "label of eng-12550-units")
+
 
 if __name__ == "__main__":
     unittest.main()
