@@ -34,7 +34,7 @@ import urllib.parse
 
 AGENTS = ("claude", "codex", "grok")  # also the tie order
 # window -> (warn, handoff, switch, switch floor)
-LINES = {"weekly": (65, 80, 90, 75), "session": (75, 85, 92, 80)}
+LINES = {"weekly": (75, 88, 95, 80), "session": (75, 85, 92, 80)}
 PERIOD_HOURS = {"weekly": 168, "session": 5}
 # hours the pool would sit empty before its reset: under the first, warn at most; under the second,
 # handoff at most; longer, switch. None means it lasts to the reset: no notice.

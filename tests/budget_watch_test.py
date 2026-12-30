@@ -75,21 +75,21 @@ class BudgetWatch(unittest.TestCase):
 
     # lines
 
-    def test_70_with_3_sessions_is_handoff(self):
-        st = self.status({"meters": meters(claude=70), "live": {"claude": 3}})["states"]["claude"]
+    def test_80_with_3_sessions_is_handoff(self):
+        st = self.status({"meters": meters(claude=80), "live": {"claude": 3}})["states"]["claude"]
         self.assertEqual(st["level"], "handoff")
-        self.assertEqual(st["worst"]["lines"], {"warn": 55, "handoff": 70, "switch": 80})
+        self.assertEqual(st["worst"]["lines"], {"warn": 65, "handoff": 78, "switch": 85})
 
     def test_4_sessions_hits_switch_floor(self):
-        st = self.status({"meters": meters(claude=75), "live": {"claude": 4}})["states"]["claude"]
-        self.assertEqual(st["worst"]["lines"]["switch"], 75)  # 90 - 15 = 75, the floor
+        st = self.status({"meters": meters(claude=80), "live": {"claude": 4}})["states"]["claude"]
+        self.assertEqual(st["worst"]["lines"]["switch"], 80)  # 95 - 15 = 80, the floor
         self.assertEqual(st["level"], "switch")
-        st = self.status({"meters": meters(claude=74), "live": {"claude": 6}})["states"]["claude"]
-        self.assertEqual(st["worst"]["lines"]["switch"], 75)  # floor holds past 4 sessions
+        st = self.status({"meters": meters(claude=79), "live": {"claude": 6}})["states"]["claude"]
+        self.assertEqual(st["worst"]["lines"]["switch"], 80)  # floor holds past 4 sessions
         self.assertEqual(st["level"], "handoff")
 
-    def test_one_session_70_is_warn_only(self):
-        st = self.status({"meters": meters(claude=70), "live": {"claude": 1}})["states"]["claude"]
+    def test_one_session_80_is_warn_only(self):
+        st = self.status({"meters": meters(claude=80), "live": {"claude": 1}})["states"]["claude"]
         self.assertEqual(st["level"], "warn")
 
     def test_five_hour_window_worse(self):
@@ -100,7 +100,7 @@ class BudgetWatch(unittest.TestCase):
 
     def test_headroom_beats_tie_order(self):
         p = self.status({"meters": meters(claude=60, codex=20, grok=100), "live": {"claude": 4, "codex": 0}})["pick"]
-        # claude: 5 with the pickup -> line max(75, 90-20) = 75, 60 used -> 15; codex: 90 - 20 = 70
+        # claude: 5 with the pickup -> line max(80, 95-20) = 80, 60 used -> 20; codex: 1 with the pickup, line 95, 20 used -> 75
         self.assertEqual(p["next"], "codex")
 
     def test_tie_goes_claude_first(self):
@@ -130,15 +130,15 @@ class BudgetWatch(unittest.TestCase):
         self.assertEqual((claude["window"], claude["room"]), ("session", 3))
 
     def test_none_with_room_waits(self):
-        p = self.status({"meters": meters(claude=90, codex=100, grok=100), "live": {}})["pick"]
+        p = self.status({"meters": meters(claude=95, codex=100, grok=100), "live": {}})["pick"]
         self.assertIsNone(p["next"])
         self.assertIsNotNone(p["wait"])
 
     def test_live_matches_example_from_the_item(self):
-        # item 19: claude 6% with 3 working -> 4 with pickup, line 75, 69 left; codex 50% -> 40 left
+        # item 19: claude 6% with 3 working -> 4 with pickup, line 80, 74 left; codex 50% -> 45 left
         p = self.status({"meters": meters(claude=6, codex=50, grok=100), "live": {"claude": 3}})["pick"]
         self.assertEqual(p["next"], "claude")
-        self.assertIn("claude: 6% weekly used, 4 live with the pickup, line 75, 69 left", p["why"])
+        self.assertIn("claude: 6% weekly used, 4 live with the pickup, line 80, 74 left", p["why"])
 
     # hooks
 
@@ -146,15 +146,16 @@ class BudgetWatch(unittest.TestCase):
         self.assertIsNone(self.hook({"meters": meters(claude=5), "live": {}}, "claude"))
 
     def test_handoff_hook_writes_file_and_context(self):
-        out = self.hook({"meters": meters(claude=72, codex=10), "live": {"claude": 3}}, "claude", "build the thing")
+        out = self.hook({"meters": meters(claude=80, codex=10), "live": {"claude": 3}}, "claude", "build the thing")
         ctx = out["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("at handoff", ctx)
         path = ctx.split("Handoff file: ")[1].split(". ")[0]
         text = read(path)
         for want in ("ce-handoff/v1", "build the thing", "notes.txt", "## Pick up", "codex", "## Last used session",
                      "session id: s1", "## Why this handoff", "## Orca item"):
             self.assertIn(want, text)
         # a second prompt appends, it does not rewrite the file
-        self.hook({"meters": meters(claude=73, codex=10), "live": {"claude": 3}}, "claude", "and the next bit")
+        self.hook({"meters": meters(claude=81, codex=10), "live": {"claude": 3}}, "claude", "and the next bit")
         again = read(path)
         self.assertTrue(again.startswith(text))
         self.assertIn("and the next bit", again)
@@ -230,7 +231,7 @@ class BudgetWatch(unittest.TestCase):
 
     def test_only_blocked_orca_runs_post(self):
         env, calls = self.fake_orca()
-        self.hook({"meters": meters(claude=70, codex=10), "live": {"claude": 3}}, "claude", env=env)  # handoff
+        self.hook({"meters": meters(claude=80, codex=10), "live": {"claude": 3}}, "claude", env=env)  # handoff
         self.hook({"meters": meters(claude=100, codex=10), "live": {}}, "claude",
                   env={"BUDGET_WATCH_ORCA": env["BUDGET_WATCH_ORCA"]})  # blocked, not in Orca
         self.assertEqual(calls(), [])
@@ -240,7 +241,7 @@ class BudgetWatch(unittest.TestCase):
         self.assertIsNone(out)
 
     def test_grok_notice_goes_through_stop_hook(self):
-        fx = {"meters": meters(claude=10, grok=82), "live": {}}
+        fx = {"meters": meters(claude=10, grok=90), "live": {}}
         self.assertIsNone(self.hook(fx, "grok", sid="g1"))
         out = json.loads(self.bw(fx, "grok-stop", stdin=json.dumps({"session_id": "g1", "reason": "end_turn"})))
         self.assertEqual(out["decision"], "block")
@@ -290,11 +291,11 @@ class BudgetWatch(unittest.TestCase):
         # day 5 (48h left): 70% over 120h lasts the 48h to the reset
         self.assertEqual(self.level("weekly", 70, 48)["level"], "ok")
 
-    def test_weekly_70_on_day_1_warns(self):
-        st = self.level("weekly", 70, 150)  # 18h in: runs out after ~8h more, stranded ~5 days
+    def test_weekly_80_on_day_1_warns(self):
+        st = self.level("weekly", 80, 150)  # 18h in: runs out after ~4h more, stranded ~6 days
         self.assertEqual(st["level"], "warn")
         self.assertIn("runs out", self.bw({"now": PAST_RESET + 1000 * H, "meters": {"claude": {
-            "weekly": window(70, 150, PAST_RESET + 1000 * H)}}, "live": {}}, "status"))
+            "weekly": window(80, 150, PAST_RESET + 1000 * H)}}, "live": {}}, "status"))
 
     def test_weekly_last_5pct_with_days_left_beats_5h_near_reset(self):
         weekly = self.level("weekly", 95, 96)
@@ -302,13 +303,13 @@ class BudgetWatch(unittest.TestCase):
         self.assertEqual(weekly["level"], "switch")
         self.assertEqual(five["level"], "warn")  # stranded under an hour: wait for the reset
 
-    def test_weekly_85_with_days_left_is_handoff_not_switch(self):
-        self.assertEqual(self.level("weekly", 85, 96)["level"], "handoff")
+    def test_weekly_90_with_days_left_is_handoff_not_switch(self):
+        self.assertEqual(self.level("weekly", 90, 96)["level"], "handoff")
 
     def test_same_use_further_from_reset_is_worse(self):
         self.assertEqual(self.level("weekly", 92, 8)["level"], "ok")  # lasts the 8h
         self.assertEqual(self.level("weekly", 92, 20)["level"], "handoff")  # ~10h stuck
-        self.assertEqual(self.level("weekly", 92, 60)["level"], "switch")  # ~2 days stuck
+        self.assertEqual(self.level("weekly", 92, 60)["level"], "handoff")  # ~2 days stuck, still under switch 95
 
     def test_five_hour_with_hours_left_is_switch(self):
         self.assertEqual(self.level("session", 95, 4)["level"], "switch")  # ~4h stuck
@@ -325,7 +326,7 @@ class BudgetWatch(unittest.TestCase):
         self.assertEqual(st["level"], "warn")
 
     def test_extra_sessions_still_lower_lines(self):
-        self.assertEqual(self.level("weekly", 85, 96, live=3)["level"], "switch")  # switch line 80
+        self.assertEqual(self.level("weekly", 85, 96, live=3)["level"], "switch")  # switch line 85
 
     # pick by pace: time to reset and burn rate decide room once the average is old enough
 
@@ -338,12 +339,12 @@ class BudgetWatch(unittest.TestCase):
         return next(r for r in p["rooms"] if r["agent"] == agent)
 
     def test_past_its_line_with_slow_burn_has_room(self):
-        # claude 80% weekly, 20h to reset, 4 live -> line 75 with the pickup; 0.5%/h lasts the 20h
+        # claude 80% weekly, 20h to reset, 4 live -> line 80 with the pickup; 0.5%/h lasts the 20h
         p = self.pick_at(live={"claude": 4}, claude={"weekly": (80, 20)}, codex={"weekly": (100, 20)},
                          grok={"weekly": (100, 20)})
         self.assertEqual(p["next"], "claude")
         self.assertTrue(self.room(p, "claude")["has_room"])
-        self.assertIn("claude: 80% weekly used, 5 live with the pickup, line 75, past it, lasts to its reset "
+        self.assertIn("claude: 80% weekly used, 5 live with the pickup, line 80, past it, lasts to its reset "
                       "at 0.5%/h, room", p["why"])
 
     def test_fast_burn_under_its_line_has_no_room(self):
@@ -351,7 +352,7 @@ class BudgetWatch(unittest.TestCase):
         p = self.pick_at(claude={"weekly": (60, 24)}, codex={"weekly": (40, 138)}, grok={"weekly": (100, 24)})
         self.assertEqual(p["next"], "claude")
         self.assertFalse(self.room(p, "codex")["has_room"])
-        self.assertIn("codex: 40% weekly used, 1 live with the pickup, line 90, 50 left, runs out ~93h before "
+        self.assertIn("codex: 40% weekly used, 1 live with the pickup, line 95, 55 left, runs out ~93h before "
                       "its reset at 1.3%/h, no room", p["why"])
 
     def test_near_dry_close_to_reset_has_no_room(self):
@@ -364,7 +365,7 @@ class BudgetWatch(unittest.TestCase):
         # 5% weekly 2h in would strand for days at that rate, but 2h is too soon to trust the average
         p = self.pick_at(claude={"weekly": (100, 20)}, codex={"weekly": (5, 166)}, grok={"weekly": (100, 20)})
         self.assertEqual(p["next"], "codex")
-        self.assertIn("codex: 5% weekly used, 1 live with the pickup, line 90, 85 left;", p["why"])
+        self.assertIn("codex: 5% weekly used, 1 live with the pickup, line 95, 90 left;", p["why"])
 
     def test_room_under_its_line_ranks_before_room_by_pace(self):
         # claude has room only by pace (past its line); codex has no reset time, so its line decides
@@ -389,18 +390,22 @@ class BudgetWatch(unittest.TestCase):
         now = PAST_RESET + 1000 * H
         fx = lambda used, five=None: {"now": now, "live": {}, "meters": {"claude": {
             "weekly": window(used, 96, now), **({"session": window(five, 3, now)} if five else {})}}}
-        self.assertIsNotNone(self.hook(fx(85), "claude"))  # handoff: told
-        self.assertIsNone(self.hook(fx(86), "claude"))  # same level: quiet
+        told = self.hook(fx(90), "claude")  # handoff: told
+        self.assertIsNotNone(told)
+        self.assertIn("at handoff", told["hookSpecificOutput"]["additionalContext"])
+        self.assertIsNone(self.hook(fx(91), "claude"))  # same level: quiet
         self.assertIsNone(self.hook(fx(60), "claude"))  # dips to ok
-        self.assertIsNone(self.hook(fx(86), "claude"))  # back to handoff: still told this cycle
-        out = self.hook(fx(86, five=97), "claude")  # 5-hour window reaches handoff: new window, told
+        self.assertIsNone(self.hook(fx(91), "claude"))  # back to handoff: still told this cycle
+        out = self.hook(fx(91, five=97), "claude")  # 5-hour window reaches handoff: new window, told
         self.assertIn("5-hour", out["hookSpecificOutput"]["additionalContext"])
         self.assertIn("switch", self.hook(fx(95), "claude")["hookSpecificOutput"]["additionalContext"])
 
     def test_reset_drift_is_the_same_cycle(self):
         now = PAST_RESET + 1000 * H
-        fx = lambda drift_h: {"now": now, "live": {}, "meters": {"claude": {"weekly": window(85, 96 + drift_h, now)}}}
-        self.assertIsNotNone(self.hook(fx(0), "claude"))
+        fx = lambda drift_h: {"now": now, "live": {}, "meters": {"claude": {"weekly": window(90, 96 + drift_h, now)}}}
+        told = self.hook(fx(0), "claude")
+        self.assertIsNotNone(told)
+        self.assertIn("at handoff", told["hookSpecificOutput"]["additionalContext"])
         self.assertIsNone(self.hook(fx(0.1), "claude"))  # resetsAt moved 6 minutes: same window
         self.assertIsNotNone(self.hook(fx(-150), "claude"))  # a different reset: a new cycle
 
@@ -458,8 +463,8 @@ class BudgetWatch(unittest.TestCase):
 
     def test_warn_and_handoff_do_not_post(self):
         bodies = self.webhook(True)
-        self.assertIn("at warn", self.dm(70, hours_left=150, sid="w")["hookSpecificOutput"]["additionalContext"])
-        self.assertIn("at handoff", self.dm(85, sid="h")["hookSpecificOutput"]["additionalContext"])
+        self.assertIn("at warn", self.dm(80, hours_left=150, sid="w")["hookSpecificOutput"]["additionalContext"])
+        self.assertIn("at handoff", self.dm(90, sid="h")["hookSpecificOutput"]["additionalContext"])
         self.assertEqual(bodies, [])
 
     def recheck(self, used, hours_later):
