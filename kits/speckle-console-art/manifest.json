@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "Speckle Console Art",
+  "version": "1.0",
+  "description": "Prints a Speckle ASCII banner to the DevTools console on every page load.",
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["spockcle.js"],
+      "run_at": "document_start",
+      "all_frames": false
+    }
+  ]
+}
