@@ -4,6 +4,21 @@
 
 Never add an "Asked in chat" section to a pull request body, including when the shared `pr` skill asks for one.
 
+## Merging pull requests
+
+For a pull request that I or my agents opened, in a repo where the approver
+colors them, once every required check and approval is in:
+
+- Green: merge without waiting for me.
+- Yellow: resolve each finding, then merge. Make an easy, light fix. Otherwise
+  accept it, if accepting is recommended or yellow is only the minimum color,
+  and give the reason on the thread. If an accepted finding is a real issue,
+  create an ENG ticket and link it. Always fix a finding about lost data,
+  access or a broken deploy.
+- Red: wait for a person.
+
+Anyone else's pull request: ask me first.
+
 ## Attribution
 
 Never add an agent attribution to commits or pull requests. No `Co-Authored-By`
