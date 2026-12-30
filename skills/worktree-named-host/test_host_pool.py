@@ -1,18 +1,25 @@
 #!/usr/bin/env python3
-"""Unit tests for devstack's numbered host pool (allocate/reuse/pin/recycle).
+"""Unit tests for devstack's numbered host pool (allocate/reuse/pin/recycle)
+and the `#label` it puts on the hosts it prints.
 
-Pure path-existence + JSON state, no docker/db/git dependency, so it runs
+Path-existence, JSON state and throwaway git repos, no docker/db, so it runs
 standalone: `python3 -I test_host_pool.py`. The rest of devstack isn't
 covered here; it depends on live docker/postgres/worktree state.
 """
 
+import argparse
+import contextlib
 import importlib.util
+import io
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 DEVSTACK = Path(__file__).resolve().parent / "devstack"
 
@@ -106,6 +113,96 @@ class HostPoolTest(unittest.TestCase):
         label = self.d.claim_host(root, "fea799")
         self.assertEqual(label, "fea799")
         self.assertNotIn("fea799", self.d.load_hosts())
+
+
+class HostLabelTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.d = load_devstack(self.tmp)
+
+    def root(self, name, branch=None):
+        p = self.tmp / name
+        p.mkdir()
+        if branch:
+            subprocess.run(["git", "init", "-q", "-b", branch, str(p)], check=True)
+        return p
+
+    def printed(self, fn, root, **args):
+        out = io.StringIO()
+        with (
+            mock.patch.object(self.d, "Checkout", lambda: SimpleNamespace(root=root)),
+            contextlib.redirect_stdout(out),
+        ):
+            fn(argparse.Namespace(**args))
+        return out.getvalue()
+
+    def test_ticket_in_the_directory_name_wins_over_the_branch(self):
+        root = self.root("eng-12550-clash-checks-use-millimetres", "me/fea-111-other")
+        self.assertEqual(self.d.host_label(root), "ENG-12550")
+
+    def test_ticket_in_the_branch_when_the_directory_has_none(self):
+        self.assertEqual(
+            self.d.host_label(self.root("murre", "me/eng-12550-units")), "ENG-12550"
+        )
+
+    def test_directory_name_when_there_is_no_ticket(self):
+        root = self.root("splatts-new-viewer", "me/splats")
+        self.assertEqual(self.d.host_label(root), "splatts-new-viewer")
+
+    def test_a_number_inside_a_longer_word_is_not_a_ticket(self):
+        for name in ("devstack-2024", "frontend-3", "eng-12550x"):
+            self.assertEqual(self.d.host_label(self.root(name)), name)
+
+    def test_label_is_short_and_carries_no_url_syntax(self):
+        label = self.d.host_label(self.root("a b&state=x#y%z-and-a-good-deal-more"))
+        self.assertRegex(label, r"\A[A-Za-z0-9._-]{1,24}\Z")
+
+    def test_detached_head_falls_back_to_the_directory_name(self):
+        root = self.root("murre", "me/eng-12550")
+        git = ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+        subprocess.run([*git, "checkout", "-q", "--detach"], check=True)
+        self.assertEqual(self.d.host_label(root), "murre")
+
+    def test_a_removed_worktree_is_labelled_from_its_path(self):
+        self.assertEqual(self.d.host_label(self.tmp / "eng-9999"), "ENG-9999")
+        self.assertEqual(self.d.host_label(self.tmp / "gone"), "gone")
+
+    def test_every_host_command_prints_the_label(self):
+        root = self.root("eng-12550-units")
+        host = "1.localhost#ENG-12550"
+        self.assertEqual(self.printed(self.d.cmd_host_use, root), host + "\n")
+        self.assertIn(host + " ", self.printed(self.d.cmd_host_ls, root))
+        pin = self.printed(self.d.cmd_host_pin, root, number="1", reason="cb")
+        self.assertIn(host + " pinned", pin)
+        unpin = self.printed(self.d.cmd_host_unpin, root, number="1", force=False)
+        self.assertIn(host + " unpinned", unpin)
+
+    def test_use_prints_a_labelled_browse_url_and_writes_bare_config(self):
+        root = self.root("eng-12550-units")
+        files = [
+            root / "packages/server/mise.local.toml",
+            root / "packages/server/mise.test.local.toml",
+            root / "packages/frontend-3/mise.local.toml",
+        ]
+        for f in files:
+            f.parent.mkdir(parents=True, exist_ok=True)
+        co = SimpleNamespace(root=root, main=self.tmp / "main")
+        s = dict(name="fork", pg=5501, redis=6501, s3=9101, api=3101, fe=8201)
+        out = io.StringIO()
+        with (
+            mock.patch.object(self.d, "cors"),
+            contextlib.redirect_stdout(out),
+        ):
+            self.d.attach(s, co, None)
+        self.assertIn("browse    http://1.localhost:8201/#ENG-12550\n", out.getvalue())
+        self.assertIn("api       http://1.localhost:3101\n", out.getvalue())
+        for f in files:
+            self.assertNotIn("ENG-12550", f.read_text())
+        fe = self.d.read_env(files[2])
+        self.assertEqual(fe["HOST"], "1.localhost")
+        self.assertEqual(fe["NUXT_PUBLIC_BASE_URL"], "http://1.localhost:8201")
 
 
 if __name__ == "__main__":
