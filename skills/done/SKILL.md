@@ -1,9 +1,10 @@
 ---
 name: done
 description: >-
-  Finish a worktree, or sweep dead branches across a whole repo. Use when
-  the user types /done, says they're done, finished, or ready to close this
-  worktree out, or asks to clean up merged/dead branches in a repo.
+  Finish a worktree, or sweep dead branches and stale worktrees across a
+  whole repo. Use when the user types /done, says they're done, finished, or
+  ready to close this worktree out, or asks to clean up merged/dead branches
+  or stale worktrees in a repo.
 ---
 
 # done
@@ -19,8 +20,9 @@ how it was asked.
 
 The session is inside `<repo>/.worktrees/<name>`. Load the
 `worktree-named-host` skill and run its "Two ways to stop" procedure in
-**close down and clean up** mode: stop this worktree's processes, then
-`git worktree remove` and `devstack prune`.
+**close down and clean up** mode: stop this worktree's processes,
+follow "Before removing a worktree" below, then `git worktree remove` and
+`devstack prune`.
 
 Always close down and clean up here, never close down alone: the work is
 done and nobody is resuming this worktree. If the tree is dirty or the
@@ -47,17 +49,61 @@ The session is at the repo root — the main checkout, not a path under
    origin, not a stale local tip. If it won't fast-forward (diverged, or a
    different branch is checked out and dirty beyond step 1), stop and report
    rather than force or switch branches.
-4. List local branches merged into the default branch
-   (`git branch --merged <default>`), dropping the default branch itself
-   and the branch currently checked out in the main checkout.
-5. Cross-check `git worktree list`: skip any branch checked out by another
-   worktree, merged or not — that worktree owns it, and removing it is that
-   worktree's own close-down, not this sweep.
-6. Delete what's left with `git branch -d` (not `-D`): merged-only, so a
-   branch Git won't fast-forward-confirm as merged is left alone rather than
-   forced.
-7. Report what was deleted, and what was skipped and why (still checked out
-   elsewhere, not merged, or is the default branch).
+4. Sort every local branch except the default one into **landed** or not. A
+   branch has landed when either holds:
+   - Its tip is an ancestor of the default branch
+     (`git branch --merged <default>`).
+   - Its tip is exactly the head of a pull request merged into the default
+     branch. This is how a squash merge shows, which Git alone cannot see:
 
-This never touches worktrees, running processes, or `devstack` state — it's
-a branch-list cleanup only.
+     ```sh
+     gh pr list -R <owner/repo of origin> --head <branch> --base <default> \
+       --state merged --json number,headRefOid
+     ```
+
+     Always pass `-R`: with an `upstream` remote, `gh` can answer for that
+     repo instead.
+
+   Anything else has not landed, including a branch whose remote is gone or
+   whose pull request was closed unmerged: the local copy may be the only one.
+   If `gh` fails, only the ancestor test counts.
+5. Only when the ask names worktrees (pass the ask on to the subagent),
+   remove the stale ones under `.worktrees/`. A worktree is stale when all
+   three hold:
+   - Its branch tip matched a merged pull request. Look that up even for an
+     ancestor tip, which is not enough alone: a worktree made a minute ago
+     has one too.
+   - `git status --porcelain` there is empty, or shows only the `AGENTS.md`
+     block of step 1.
+   - No process works in it. Run this from the main checkout, with the path
+     as `git worktree list --porcelain` prints it:
+
+     ```sh
+     cwds=$(lsof -a -d cwd -Fn 2>/dev/null)
+     if ! grep -qxF "n$(pwd -P)" <<<"$cwds"; then echo unknown
+     elif grep -qF "n<absolute worktree path>" <<<"$cwds"; then echo busy
+     else echo idle; fi
+     ```
+
+     Only `idle` passes. `unknown` means `lsof` did not even see this shell.
+
+   Keep a worktree that fails any of these. For a stale one, discard the
+   `AGENTS.md` block there (`git checkout -- AGENTS.md`), follow "Before
+   removing a worktree", then `git worktree remove` it, never with `--force`.
+   Run `devstack prune` once at the end.
+6. Delete each landed branch that no remaining worktree has checked out:
+   `git branch -d` for an ancestor, `git branch -D` for a tip that matched a
+   merged pull request. Read the tip again just before a `-D` and skip the
+   branch if it moved. `-D` is for that match only.
+7. Report the worktrees removed, the branches deleted with each one's short
+   hash so it can be restored, and what was kept and why: checked out in a
+   worktree, not landed (with its count of commits not on the default
+   branch), a worktree check that failed, or `gh` failed.
+
+## Before removing a worktree
+
+Both scopes. `git worktree remove` deletes git-ignored files without a
+warning. If the worktree has a `.scratch/`, move it to
+`.scratch/<worktree name>/` in the main checkout first, creating `.scratch/`
+there if it is missing, and say so in the report. If that path exists already, or the main checkout does not ignore
+`.scratch/`, keep that worktree and report it.
