@@ -1,0 +1,88 @@
+# Agent config sync
+
+After a pull request merges here, a Claude session that is already running
+gets the new config in its worktree at its next wake, and never in the middle
+of a turn. New sessions already sync when they start.
+
+Off until you turn it on:
+
+```
+kits/agent-config-sync/agent-config-sync enable /path/to/speckle-atlas
+```
+
+Run it in the clone, on `main`. The argument is the atlas main checkout, as for
+`install.sh`: only that checkout's `sync-agents.py` ever runs, and only for the
+atlas root, the repos in it and their worktrees. It adds a `UserPromptSubmit` and a `Stop` hook
+to `~/.claude/settings.json` and backs that file up first. This is every Claude
+session on the machine; Claude Code reloads settings, so running ones pick the
+hooks up too. `disable` takes the two hooks out again. `install.sh` does not
+turn it on.
+
+Codex, Grok and Cursor sessions are not covered. Run `mise run agents-sync` in
+their worktree when they are idle.
+
+## What happens
+
+1. The merge reaches the machine when the clone is pulled. The commit `main`
+   is on in the clone is the marker.
+2. `Stop` notes that the session is idle.
+3. The next prompt after that is the wake. If `AGENTS.md` or `skills/` changed
+   since this session was last synced, the hook runs atlas's `sync-agents.py`
+   for this worktree before the agent starts.
+4. The agent is told which skills changed. If `AGENTS.md` changed it gets the
+   `git diff` command to read, because the session still holds the old text.
+
+A failed sync is reported to the agent and tried again at the next wake.
+
+## Why there is no post-merge hook
+
+A git hook would fire on the same pull, and would have to be installed in the
+clone. A marker it failed to write would be a merge nobody hears about. The
+commit cannot be missed, and `git diff` from the last one says what changed. A
+GitHub Action cannot reach the machine.
+
+## What counts as a checkpoint
+
+A prompt alone does not. Claude Code also runs the prompt hook for a message
+queued into a turn that is still going (all 9 of 9 checked on 2.1.358). So a
+wake is the first prompt after a `Stop`, and these are not wakes:
+
+- a prompt after a `Stop` with a subagent, workflow or teammate still running
+- a prompt that is the session's own background task reporting back
+- a prompt after an interrupted turn, which fires no `Stop`; the wake after the
+  next full turn does it
+- any prompt while another agent works in the same worktree, as Orca reports it
+
+A background shell or monitor does not hold it, or a dev server would hold it
+for days. A worker woken by the answer to its own question does count: it had
+stopped.
+
+## Limits
+
+- **The global links do not wait.** `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`,
+  `~/.grok/AGENTS.md` and the global skill links point into the clone, so they
+  change for every session at the pull, also mid-turn. This kit times only the
+  copies in a worktree and the notice.
+- A merge nobody pulls stays on GitHub. The pull request steps in `AGENTS.md`
+  end with a pull, and `atlas-worktree-setup` pulls too.
+- Hooks are for Claude only. Its `Stop` hook lists the background work still
+  running. That is not established for Codex or Grok, so they could not tell
+  finished from waiting.
+- A worktree whose agents always overlap is held until one wakes alone, and
+  nobody is told.
+- A worktree of the atlas repo itself gets the notice but no sync.
+- Outside Orca it cannot see other agents in the worktree.
+- If another `Stop` hook sends the agent back to work, a message queued right
+  then counts as a wake.
+- What a session already missed is not announced: `AGENTS.md` changes pulled
+  before its first prompt with the hooks on. Its files are still synced, at its
+  first wake.
+- Commits made straight on the clone's `main` count as merged.
+- `sync-agents.py` also brings the shared atlas config up to date, as it does
+  at session start. In a repo with the `atlas:shared` markers that can edit the
+  tracked `AGENTS.md`.
+
+State is one small file per session in `~/.local/state/agent-config-sync/`,
+deleted after 30 days without use.
+
+`python3 tests/agent_config_sync_test.py` runs the checks.

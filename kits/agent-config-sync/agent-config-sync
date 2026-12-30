@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+"""agent-config-sync: bring a running agent's worktree up to date after a merge
+to atlas-personal, at the session's next wake and never in the middle of a turn.
+
+  agent-config-sync enable <atlas>   add the two hooks to ~/.claude/settings.json
+  agent-config-sync disable          take them out again
+  agent-config-sync hook <atlas>     what those hooks run (Stop and UserPromptSubmit)
+
+<atlas> is the atlas main checkout, the directory install.sh takes.
+
+README.md beside this file says why it works this way.
+"""
+
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve()
+SYNC = "atlas/scripts/sync-agents.py"
+CLONE = HERE.parents[2]
+STATE = Path(os.environ.get("AGENT_CONFIG_SYNC_STATE") or "~/.local/state/agent-config-sync").expanduser()
+SETTINGS = Path("~/.claude/settings.json").expanduser()
+KIT = "kits/agent-config-sync/agent-config-sync"  # marks our hook entries
+EVENTS = ("UserPromptSubmit", "Stop")
+SIDE_TASKS = ("shell", "monitor")  # may run for days, such as a dev server, and never read a skill
+
+
+def run(cmd, cwd, env=None, timeout=10):
+    return subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout)
+
+
+def git(cwd, *args):
+    """Output, or None when git says no."""
+    done = run(["git", *args], cwd)
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
+def main_checkout(path):
+    common = git(path, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    return Path(common).parent if common else None
+
+
+def write_atomic(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(text)
+    if path.exists():
+        shutil.copymode(path, tmp)
+    os.replace(tmp, path)
+
+
+# ---------- the sync ----------
+
+def sync(top, atlas):
+    """(worked, what it said). worked is None when this checkout takes no atlas config."""
+    # Only the script of the atlas named at enable runs: the hooks see every repo a session opens,
+    # and one that carries a file at the same path must not get to run it.
+    main = main_checkout(top)
+    if Path(top).resolve() != atlas and (not main or main.parent.resolve() != atlas):
+        return None, ""
+    # sync-agents reads an unset ATLAS_MCP_SERVERS as "no shared servers" and removes them, so an
+    # unread mise env stops here. It is read in the main checkout: a worktree outside the atlas tree
+    # inherits none of it. Only these two variables cross over; the rest of that env is secrets.
+    mise = run(["mise", "env", "--json"], main)
+    if mise.returncode != 0:
+        return False, f"mise could not read the environment of {main}"
+    found = json.loads(mise.stdout)
+    env = {**os.environ, **{k: found[k] for k in ("PATH", "ATLAS_MCP_SERVERS") if k in found}}
+    done = run(["python3", str(atlas / SYNC), "--repo", str(top), "--hook"], top, env, timeout=40)
+    if done.returncode == 3:  # the repo has not opted in to atlas config
+        return None, ""
+    return done.returncode == 0, (done.stdout + done.stderr).strip()
+
+
+def neighbour_working(top):
+    """Is another agent in the middle of a task in this worktree? Inside Orca, no answer means yes."""
+    me = {os.environ.get(k) for k in ("ORCA_AGENT_SESSION_ID", "ORCA_AGENT_PANE", "ORCA_PANE_KEY")} - {None, ""}
+    if not me:
+        return False
+    try:
+        rows = json.loads(run(["orca", "worktree", "ps", "--json", "--limit", "500"], top).stdout)["result"]["worktrees"]
+        return any(
+            a["state"] != "done" or any(c["kind"] == "agent" and c["state"] == "working" for c in a.get("children") or [])
+            for w in rows if os.path.realpath(w["path"]) == os.path.realpath(top)
+            for a in w["agents"] if not me & {a.get("orcaSessionId"), a.get("paneKey")}
+        )
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        return True
+
+
+# ---------- the hooks ----------
+
+def merged_head():
+    """The commit the clone is on, when that is main. Anything else is not merged work."""
+    return git(CLONE, "rev-parse", "HEAD") if git(CLONE, "symbolic-ref", "--short", "HEAD") == "main" else None
+
+
+def changed_since(old, new):
+    """Changed paths a worktree or a session holds a copy of; None when git cannot compare."""
+    names = git(CLONE, "diff", "--name-only", old, new, "--", "AGENTS.md", "skills") if old else None
+    return None if names is None else names.splitlines()
+
+
+def wake(top, atlas, st, save):
+    """The first prompt after an idle stop. Returns what to tell the agent, or ""."""
+    head = merged_head()
+    if not head or (st["synced"] and st["sha"] == head):
+        return ""
+    old = st["sha"]
+    changed = changed_since(old, head)
+    if st["synced"] and changed == []:
+        save(sha=head)
+        return ""
+    if neighbour_working(top):
+        return ""
+    worked, said = sync(top, atlas)
+    if worked is not False:
+        save(sha=head, synced=True)
+
+    parts = []
+    skills = sorted({p.split("/")[1] for p in changed or [] if p.startswith("skills/")})
+    if skills:
+        parts.append(f"Changed under skills/: {', '.join(skills)}.")
+    if changed is None:
+        parts.append(f"Your standing instructions may have changed since this session read them: read {CLONE}/AGENTS.md again.")
+    elif "AGENTS.md" in changed:
+        parts.append("Your standing instructions changed since this session read them. Run "
+                     f"`git -C {CLONE} diff {old[:12]} {head[:12]} -- AGENTS.md` and follow the new text.")
+    if worked is False:
+        parts.append(f"The sync of this worktree FAILED, so its copies are the old ones. The next wake tries again. "
+                     f"It said: {said[-600:]}")
+    elif said:
+        parts.append(said)
+    return "agent-config-sync: " + " ".join(parts) if parts else ""
+
+
+def hook(atlas):
+    payload = json.load(sys.stdin)
+    event, sid = payload.get("hook_event_name"), str(payload.get("session_id") or "")
+    if event not in EVENTS or not re.fullmatch(r"[\w-]+", sid):
+        return
+    path = STATE / f"{sid}.json"
+    try:
+        st = json.loads(path.read_text())
+    except (OSError, ValueError):
+        # First sight of this session, which may be mid-turn. The worktree's own copies are of unknown age.
+        st = {"sha": merged_head(), "synced": False, "idle": False}
+        for old in STATE.glob("*.json"):
+            if time.time() - old.stat().st_mtime > 30 * 86400:
+                old.unlink()
+
+    def save(**new):
+        st.update(new)
+        write_atomic(path, json.dumps(st))
+
+    if event == "Stop":
+        # Without the field nothing says the agent is finished rather than waiting on a subagent.
+        tasks = payload.get("background_tasks")
+        save(idle=isinstance(tasks, list) and all(t.get("type") in SIDE_TASKS for t in tasks))
+        return
+    was_idle = st["idle"]
+    save(idle=False)
+    # A prompt in a turn that has not stopped was queued into it. A task-notification is the
+    # session's own background work reporting back, so the task it belongs to goes on.
+    if not was_idle or str(payload.get("prompt") or "").lstrip().startswith("<task-notification>"):
+        return
+    top = git(payload.get("cwd") or os.getcwd(), "rev-parse", "--show-toplevel")
+    if not top:
+        return
+    try:
+        notice = wake(top, atlas, st, save)
+    except Exception as e:  # say it: the state still holds the old commit, so the next wake tries again
+        notice = f"agent-config-sync: could not sync {top}, and the next wake tries again: {e}"
+    if notice:
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": notice}}))
+
+
+# ---------- opting in ----------
+
+def switch(atlas):
+    """Hooks in for this atlas checkout; None takes them out."""
+    clone = main_checkout(HERE.parent)
+    command = clone / HERE.relative_to(CLONE) if clone else HERE
+    if atlas and not os.access(command, os.X_OK):
+        sys.exit(f"agent-config-sync: {command} is not there to run; merge this kit and pull the clone first")
+    if atlas and not (atlas / SYNC).is_file():
+        sys.exit(f"agent-config-sync: {atlas} has no {SYNC}")
+    if not SETTINGS.is_file():
+        sys.exit(f"agent-config-sync: {SETTINGS} is absent; nothing changed")
+    before = SETTINGS.read_text()
+    data = json.loads(before)
+    hooks = data.setdefault("hooks", {})
+    # A missing file must not stop a prompt: the clone can be on a branch from before this kit.
+    quoted = shlex.quote(str(command))
+    entry = {"type": "command", "command": f"[ -x {quoted} ] && {quoted} hook {shlex.quote(str(atlas))} || true", "timeout": 90}
+    for event in EVENTS:
+        groups = []
+        for group in hooks.get(event, []):
+            others = [h for h in group.get("hooks", []) if KIT not in h.get("command", "")]
+            if others or not group.get("hooks"):
+                groups.append({**group, "hooks": others} if "hooks" in group else group)
+        if atlas:
+            groups.append({"hooks": [entry]})
+        if groups:
+            hooks[event] = groups
+        else:
+            hooks.pop(event, None)
+    after = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+    if json.loads(before) == json.loads(after):
+        print(f"agent-config-sync: already {'on' if atlas else 'off'} in {SETTINGS}")
+        return
+    backup = f"{SETTINGS}.bak.{time.strftime('%Y%m%d%H%M%S')}"
+    shutil.copy2(SETTINGS, backup)
+    write_atomic(SETTINGS.resolve(), after)
+    print(f"agent-config-sync: {'on' if atlas else 'off'} in {SETTINGS} (was: {backup})")
+
+
+def main(argv):
+    if argv == ["disable"]:
+        switch(None)
+    elif len(argv) == 2 and argv[0] in ("enable", "hook"):
+        {"enable": switch, "hook": hook}[argv[0]](Path(argv[1]).resolve())
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
