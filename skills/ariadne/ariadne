@@ -105,6 +105,8 @@ CLEAR | FRICTION | BLOCKED
 - CLEAR: No material friction established from the supplied information.
 - FRICTION: Material weaknesses should be addressed; the outcome is still reachable with effort.
 - BLOCKED: People cannot reliably complete the intended outcome without a substantive change.
+
+A point the author can fix in passing, such as wording, a label or a number to state, is a note. List notes under CLEAR; they are not a reason for FRICTION.
 EOF
 
 if [[ "${1:-}" == "--prompt" ]]; then

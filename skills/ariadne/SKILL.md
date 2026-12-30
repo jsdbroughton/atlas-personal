@@ -249,3 +249,11 @@ understand what happened without learning our internal logic?"**
 
 When they cannot, identify the precise source of interaction friction and
 improve it.
+
+## Rounds
+
+Two rounds on one subject, then an arbiter rules once: `SETTLED` or `ASK`.
+Make the `TAKE` changes, leave the `DROP` ones, and continue without another
+pass. On `ASK`, put its one question to the person and carry on with the rest.
+Set `REVIEW_STAGE=built` when the built result goes in. Set `REVIEW_AGAIN=1`
+only when the person asks for another review.

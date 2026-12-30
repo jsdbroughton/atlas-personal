@@ -286,6 +286,23 @@ A security-verification task that builds or runs a working exploit or proof-of-c
 
 When a step in that kind of task is stopped this way, do not retry the same step on the same model. Switch the session to a lower-tier model (Sonnet, not Opus) and continue that step there. This is a workaround, not a fix: it trades capability for finishing the review, and the model actually cleared for this work is whatever the Cyber Verification Program (https://support.claude.com/en/articles/14604842-cyber-verification-program) grants, which only Jonathon can apply for.
 
+## When a critic is not satisfied
+
+A verdict short of a pass is not a gate to retry until it opens. Fix what is
+material, or decline it with the reason in the material, and send it once more.
+The commands count the rounds: after two on one subject the next call goes to
+an arbiter, which rules once.
+
+- `SETTLED` → make the `TAKE` changes, leave the `DROP` ones, and continue.
+  That critic does not see it again.
+- `ASK` → put its one question to the person, and carry on with everything
+  that does not depend on the answer. Their answer is final.
+
+A later call on the same subject prints the ruling and runs no model. Do not
+reword the material to get a fresh review. Set `REVIEW_STAGE=built` on the
+command when the built result goes in, which has its own two rounds. Set
+`REVIEW_AGAIN=1` only when the person asks for another review.
+
 ## Where the passes do not run
 
 An approver round does not start Momus, Ariadne, Grug or Lacon on its own.
