@@ -312,7 +312,7 @@ review_run() {
   REVIEW_WORKDIR="$(mktemp -d)"
   REVIEW_OUT="$(mktemp)"
   # shellcheck disable=SC2064
-  trap "rm -rf \"$REVIEW_WORKDIR\" \"$REVIEW_OUT\"" RETURN
+  trap "trap - RETURN; rm -rf \"$REVIEW_WORKDIR\" \"$REVIEW_OUT\"" RETURN
   cd "$REVIEW_WORKDIR"
 
   local engine model
@@ -336,4 +336,40 @@ review_run() {
     return 0
   fi
   return 1
+}
+
+# The whole command for a critic: review_main <name> [--prompt | file].
+# PROMPT is set by the caller. Reads the material from the file or stdin.
+review_main() {
+  NAME="$1"
+  shift
+  if [[ "${1:-}" == "--prompt" ]]; then
+    printf '%s\n' "$PROMPT"
+    return 0
+  fi
+
+  local upper active engine
+  upper="$(printf '%s' "$NAME" | tr '[:lower:]' '[:upper:]')"
+  active="${upper}_ACTIVE"
+  engine="${upper}_ENGINE"
+  if [[ -n "${!active:-}" ]]; then
+    echo "$NAME: already inside a $NAME pass; refusing to nest." >&2
+    return 2
+  fi
+  export "$active=1"
+
+  if [[ $# -ge 1 ]]; then
+    MATERIAL="$(cat -- "$1")"
+  elif [[ ! -t 0 ]]; then
+    MATERIAL="$(cat)"
+  else
+    echo "$NAME: no material. Pipe it in or pass a file. See: $NAME --prompt" >&2
+    return 2
+  fi
+  if [[ -z "${MATERIAL//[[:space:]]/}" ]]; then
+    echo "$NAME: material is empty." >&2
+    return 2
+  fi
+  REVIEW_ENGINE_OVERRIDE="${!engine:-}"
+  review_run
 }
