@@ -15,9 +15,11 @@
 #   claude   opus           ~/.claude/settings.json model alias
 #   codex    gpt-5.6-sol    ~/.codex/config.toml model
 #
-# momus, ariadne and grug get two rounds on one subject, then arbiter.md rules
-# once and later calls print that ruling (rounds.py). REVIEW_STAGE=built starts
-# the count for the built result. REVIEW_AGAIN=1 reviews afresh.
+# momus, ariadne and grug get three rounds on one subject in one session and
+# worktree, then arbiter.md rules once and later calls print that ruling
+# (rounds.py). Work changed after a plan's ruling starts the built stage, with
+# its own count; REVIEW_STAGE=built starts it sooner. REVIEW_AGAIN=1 reviews
+# afresh.
 #
 # REVIEW_DRY=1 prints the caller and the provider and does not run a model.
 # MOMUS_ENGINE / GRUG_ENGINE / ARIADNE_ENGINE / LACON_ENGINE forces one
@@ -285,22 +287,24 @@ review_run() {
     plan="$(printf '%s' "$asked" | python3 "$here/rounds.py" start --name "$NAME" \
       --dir "$home" --stage "$stage" ${REVIEW_AGAIN:+--again})" || plan=""
     action="${plan%%$'\n'*}"
+    [[ -z "$action" ]] || stage="${action%% *}"
+    action="${action#* }"
     context="${plan#*$'\n'}"
   fi
   case "$action" in
     closed)
-      echo "$NAME: already ruled on, so no review was run. Act on this ruling and continue. For the built result, set REVIEW_STAGE=built." >&2
+      echo "$NAME: already ruled on, so no review was run. Act on this ruling and continue." >&2
       printf '%s\n' "$context"
       return 0
       ;;
     rule)
-      echo "$NAME: two rounds without a pass, so the arbiter rules. Make its TAKE changes and continue without another pass." >&2
+      echo "$NAME: three rounds without a pass, so the arbiter rules. Make its TAKE changes and continue without another pass." >&2
       kind=ruling
       PROMPT="$(cat "$here/arbiter.md")"
       MATERIAL="$context"
       ;;
-    "review 2")
-      PROMPT="$PROMPT$(printf '\n\n'; cat "$here/round-two.md")"
+    "review 2"|"review 3")
+      PROMPT="$PROMPT$(printf '\n\n'; cat "$here/later-round.md")"
       MATERIAL="$asked$context"
       ;;
   esac
