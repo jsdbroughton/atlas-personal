@@ -29,13 +29,19 @@ picks **FE-only → remote API** vs **full local stack**.
 
 2. **Named host (only when `packages/frontend-3` exists).** Default: `devstack
    host use` (run in the worktree) gives this worktree a numbered host from a
-   fixed pool of `HOST_POOL_SIZE` (12 as shipped), printing `<N>.localhost` —
-   e.g. `7.localhost`. Re-running it in the same worktree reuses the same
+   fixed pool of `HOST_POOL_SIZE` (12 as shipped), printing
+   `<N>.localhost#<label>` — e.g. `7.localhost#ENG-12550`. The host is the
+   part before the `#`. Re-running it in the same worktree reuses the same
    number. This is deliberate: a small, stable set of hostnames means saved
    browser/password-manager logins stop piling up a new never-seen-before
    entry per ticket. `devstack use`/`fork` (step 4 below) call this
    automatically when no `--host` is given, so this step rarely needs its own
    command — it exists for FE-only mode, which doesn't call `devstack use`.
+
+   `devstack` puts `#<label>` on every host it prints, so a person can tell
+   the numbers apart: the ticket id from the worktree directory or branch
+   name, else the directory name. It is a hint for the reader, not part of
+   the address. Never put it in `HOST`, a `*_URL` or any other config.
 
    A number recycles once its worktree is gone (`devstack prune`), unless
    pinned. Only user-initiated work gets a namespaced, ticket-slug host
@@ -152,7 +158,8 @@ picks **FE-only → remote API** vs **full local stack**.
    to its own `FRONTEND_ORIGIN`; sign in there once or use a token.
 
    Done when no other listener owns the FE port. Hand-back URL uses
-   `<host>.localhost`, never bare `127.0.0.1`.
+   `<host>.localhost`, never bare `127.0.0.1`, and ends in the `#<label>`
+   (step 6).
 
 5. **Vite `allowedHosts`.** In `packages/frontend-3/nuxt.config.ts`, ensure
    the `NUXT_PUBLIC_BASE_URL` hostname is allowed. Prefer the `baseUrlHost`
@@ -165,11 +172,17 @@ picks **FE-only → remote API** vs **full local stack**.
    first, and edit `nuxt.config.ts` only for a host outside `.localhost` or
    when the boot reports a blocked host.
 
-6. **Hand-back.** Tell the human the browse URL (`http://<host>.localhost:…`),
-   the API target (remote host or local stack), and for a local server the
-   stack name and its ports. The browse URL uses `<host>.localhost`. It opens
-   signed in (`devstack signin`); without a dev account set, sign in once on
-   that host.
+6. **Hand-back.** Tell the human the browse URL, the API target (remote host
+   or local stack), and for a local server the stack name and its ports.
+
+   Keep the label `devstack` printed on the URL. frontend-3 drops it when `/`
+   redirects and when the person navigates, so where the work is on one page,
+   link that page: `http://7.localhost:8207/projects/<id>#ENG-12550`. Leave
+   it off a URL that already has a `#`, such as a viewer link: that one holds
+   app state.
+
+   The URL opens signed in (`devstack signin`); without a dev account set,
+   sign in once on that host.
 
 7. **Share on the tailnet (only when asked).** Do this only when the user
    asks for a tailnet, shareable or phone URL. Never by default: the URL

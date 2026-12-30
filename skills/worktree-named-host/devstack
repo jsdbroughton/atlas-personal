@@ -127,6 +127,24 @@ def host_owned_by(hosts, root):
     return next((n for n, e in hosts.items() if e["owner"] == str(root)), None)
 
 
+def host_label(root):
+    """A short hint at whose host this is: the ticket id, else the directory name."""
+    root = Path(root)
+    branch = ""
+    if root.is_dir():
+        branch = run("git", "-C", str(root), "branch", "--show-current", check=False)
+    for name in (root.name, branch):
+        m = re.search(r"(?<![A-Za-z0-9])[A-Za-z]{2,5}-\d{3,}(?![A-Za-z0-9])", name)
+        if m:
+            return m[0].upper()
+    return re.sub(r"[^A-Za-z0-9._-]+", "-", root.name)[:24].strip("-")
+
+
+def labelled(address, root):
+    """An address as a person sees it. Print only: config and tokens take it bare."""
+    return f"{address}#{host_label(root)}"
+
+
 def allocate_host(root):
     """Give this worktree root a numbered host, reusing one it already owns.
 
@@ -614,7 +632,7 @@ def attach(s, co, host):
             print(f"warning: not signed in automatically: {e}", file=sys.stderr)
     print(
         f"\n{co.root.name} -> stack '{s['name']}'\n"
-        f"  browse    {fe_url}\n  api       {api_url}\n"
+        f"  browse    {labelled(fe_url + '/', co.root)}\n  api       {api_url}\n"
         f"  postgres  {s['pg']}   valkey {s['redis']}   garage {s['s3']}\n"
         "(Re)start this worktree's dev:server and dev:frontend-3 to pick it up."
     )
@@ -690,7 +708,7 @@ def signin(s, co, host):
     fe = co.root / "packages/frontend-3/mise.local.toml"
     flags = read_env(fe).get("NODE_OPTIONS", "")
     flags = " ".join(f for f in flags.split() if "devstack-authn" not in f)
-    print(f"{host}: signed in as {email} (stack '{s['name']}')")
+    print(f"{labelled(host, co.root)}: signed in as {email} (stack '{s['name']}')")
     return {
         "NODE_OPTIONS": f"{flags} --import={HERE / 'devstack-authn.mjs'}".strip(),
         "DEVSTACK_AUTHN_FILE": str(path),
@@ -911,7 +929,7 @@ def cmd_prune(_):
 def cmd_host_use(_):
     root = Checkout().root
     n = allocate_host(root)
-    print(f"{n}.localhost")
+    print(labelled(f"{n}.localhost", root))
 
 
 def cmd_host_ls(_):
@@ -923,7 +941,8 @@ def cmd_host_ls(_):
         e = hosts[n]
         live = "live" if host_live(e) else "worktree gone"
         pin = f", pinned ({e['pinReason']})" if e.get("pinned") and e.get("pinReason") else ", pinned" if e.get("pinned") else ""
-        print(f"{n:>2}.localhost  {e['owner']}  [{live}{pin}]")
+        shown = labelled(f"{n:>2}.localhost", e["owner"])
+        print(f"{shown}  {e['owner']}  [{live}{pin}]")
     free = HOST_POOL_SIZE - sum(
         1 for e in hosts.values() if host_live(e) or e.get("pinned")
     )
@@ -940,7 +959,8 @@ def cmd_host_pin(a):
         entry["pinned"] = True
         entry["pinReason"] = a.reason
         save_hosts(hosts)
-    print(f"{a.number}.localhost pinned: {a.reason or 'no reason given'}")
+    shown = labelled(f"{a.number}.localhost", root)
+    print(f"{shown} pinned: {a.reason or 'no reason given'}")
 
 
 def cmd_host_unpin(a):
@@ -958,7 +978,7 @@ def cmd_host_unpin(a):
         entry["pinned"] = False
         entry["pinReason"] = None
         save_hosts(hosts)
-    print(f"{a.number}.localhost unpinned")
+    print(f"{labelled(f'{a.number}.localhost', entry['owner'])} unpinned")
 
 
 def cmd_ls(_):
