@@ -73,44 +73,6 @@ ENOUGH | CUT | OPEN
 - OPEN: The reader asked for the long form. Do not cut it.
 EOF
 
-if [[ "${1:-}" == "--prompt" ]]; then
-  printf '%s\n' "$PROMPT"
-  exit 0
-fi
-
-if [[ -n "${LACON_ACTIVE:-}" ]]; then
-  echo "lacon: already inside a Lacon pass; refusing to nest." >&2
-  exit 2
-fi
-export LACON_ACTIVE=1
-
-if [[ $# -ge 1 ]]; then
-  MATERIAL="$(cat -- "$1")"
-elif [[ ! -t 0 ]]; then
-  MATERIAL="$(cat)"
-else
-  echo "lacon: no material. Pipe it in or pass a file. See: lacon --prompt" >&2
-  exit 2
-fi
-if [[ -z "${MATERIAL//[[:space:]]/}" ]]; then
-  echo "lacon: material is empty." >&2
-  exit 2
-fi
-
-_review_src=$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$0")
-_review_dir=$(dirname "$_review_src")
-_review_rel="$_review_dir/scripts/review-engine.sh"
-if [[ ! -f "$_review_rel" ]]; then
-  _review_rel="$_review_dir/../momus/scripts/review-engine.sh"
-fi
-if [[ -f "$_review_rel" ]]; then
-  # shellcheck disable=SC1090
-  source "$_review_rel"
-else
-  echo "lacon: cannot find scripts/review-engine.sh in this skill or in ../momus" >&2
-  exit 1
-fi
-unset _review_src _review_dir _review_rel
-NAME=lacon
-REVIEW_ENGINE_OVERRIDE="${LACON_ENGINE:-}"
-review_run
+# shellcheck source=../momus/scripts/review-engine.sh
+source "$(dirname "$(realpath "$0")")/../momus/scripts/review-engine.sh"
+review_main lacon "$@"
