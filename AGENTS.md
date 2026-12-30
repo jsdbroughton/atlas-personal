@@ -55,26 +55,37 @@ named host signed in the same way.
 
 ## Screenshot and browser-debugging profile
 
-Screenshots, CDP, and other remote-debugging work use the dedicated automation
-Brave, never the everyday one. The everyday Brave has no debug port open; a
-script or tool that opens one against it, or that hardcodes the everyday
-Brave's profile or default debug port, makes Brave show a "Allow remote
-debugging?" confirmation there on every attach, in front of whatever Jonathon
-is doing.
+Screenshots, CDP, and other remote-debugging work use the dedicated
+automation browser, never the everyday one. The everyday browser has no
+debug port open; a script or tool that opens one against it, or that
+hardcodes the everyday browser's profile or default debug port, makes it
+show a "Allow remote debugging?" confirmation there on every attach, in
+front of whatever Jonathon is doing.
 
-The dedicated profile: `~/.brave-agent` (user-data-dir), remote debugging
-port `9223`, launched via `~/Applications/Orca Automation.app` (its own
-distinct name and icon, so it's never mistaken for the everyday browser). If
-a repo's screenshot or CDP script hardcodes the everyday browser's port or
-profile, point it at the dedicated one instead of leaving it as the default;
-raise fixing the script's default with whoever owns it rather than patching
-around it every run. The dedicated profile has its own sign-in state,
-separate from the everyday browser and from a worktree's named host — check
-it is signed in to the targets a capture needs before trusting the frames it
-produces.
+The dedicated browser is "Speckle Test Pilot" — a renamed, resigned
+ungoogled-chromium (`kits/speckle-test-pilot` in this repo; run its
+`setup.sh` to build or rebuild it), not a wrapper around the everyday
+browser. Dedicated profile: `~/.chromium-agent` (user-data-dir), remote
+debugging port `9223`, launched via `~/Applications/Speckle Test
+Pilot.app` (its own distinct name and icon, so it's never mistaken for the
+everyday browser). This replaced an earlier wrapper ("Orca Automation")
+that `exec`'d the everyday Brave with a debug flag: that still triggered
+the confirmation dialog on the everyday profile and never actually
+renamed the Dock/menu-bar identity, since macOS reads that from the
+bundle the running binary lives in, not a wrapper that `exec`s a binary
+in a different `.app`. If a repo's screenshot or CDP script hardcodes the
+everyday browser's port or profile, point it at the dedicated one instead
+of leaving it as the default; raise fixing the script's default with
+whoever owns it rather than patching around it every run. The dedicated
+profile has its own sign-in state, separate from the everyday browser and
+from a worktree's named host — check it is signed in to the targets a
+capture needs before trusting the frames it produces. Apart from the dev
+sign-in described above, only throwaway or test accounts belong in this
+profile; see the security note in `kits/speckle-test-pilot/README.md`
+before signing anything else into it.
 
 A script that opens a tab against that CDP port still steals focus — macOS
-activates the Brave window whenever something hits the HTTP convenience
+activates the browser window whenever something hits the HTTP convenience
 endpoint (`PUT /json/new`), even on the dedicated profile, even while
 Jonathon is working somewhere else. Open the tab over the browser's own
 websocket instead, with `Target.createTarget` and `background: true`; that
