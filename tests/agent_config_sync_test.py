@@ -258,6 +258,133 @@ class AgentConfigSync(unittest.TestCase):
             self.prompt(cwd=self.atlas), self.stop(cwd=self.atlas)
         self.assertEqual(len(self.syncs()), 1)
 
+    # ---------- every idle worktree, by hand ----------
+
+    def worktrees(self, *flags, code=0):
+        out = self.run_kit("worktrees", str(self.atlas), *flags, cwd=self.tmp)
+        self.assertEqual((out.returncode, out.stderr), (code, ""), out.stdout)
+        return out.stdout
+
+    def add_tree(self, name, repo=None):
+        path = (repo or self.app) / ".worktrees" / name
+        self.git(repo or self.app, "worktree", "add", "-q", "--detach", str(path))
+        return path
+
+    def stand_in(self, folder):
+        """A live process that works in the folder, as an agent session does."""
+        folder.mkdir(exist_ok=True)
+        proc = subprocess.Popen([sys.executable, "-c", "print(flush=True); input()"], cwd=folder,
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        proc.stdout.readline()
+        self.addCleanup(proc.communicate)
+
+    def test_worktrees_syncs_every_idle_one_without_the_callers_secrets(self):
+        self.env.update(SECRET="s", ATLAS_MCP_SERVERS="the-callers")
+        idle = self.add_tree("idle")
+        out = self.worktrees()
+        self.assertEqual(sorted(self.syncs()), sorted(f"{t} mcp=linear secret=None" for t in (idle, self.tree)))
+        self.assertIn("changed  app/.worktrees/idle: stand-in ran", out)
+        self.assertIn("2 changed, 0 current, 0 skipped, 0 failed", out)
+
+    def test_worktrees_counts_one_that_is_up_to_date(self):
+        self.write(self.atlas / "atlas/scripts/sync-agents.py", "")
+        out = self.worktrees()
+        self.assertEqual(out, "0 changed, 1 current, 0 skipped, 0 failed\n")
+
+    def test_worktrees_leaves_one_in_use_alone(self):
+        self.stand_in(self.tree)
+        self.stand_in(self.add_tree("caf\u00e9") / "packages")
+        neighbour = self.add_tree("caf")  # the same first letters
+        out = self.worktrees()
+        self.assertEqual(self.syncs(), [f"{neighbour} mcp=linear secret=None"])
+        self.assertIn(f"skipped  {self.tree}: in use", out)
+        self.assertIn("skipped  app/.worktrees/caf\u00e9: in use", out)
+
+    def test_worktrees_syncs_nothing_when_it_cannot_see_itself(self):
+        self.write(self.bin / "lsof", "#!/bin/sh\necho p1\necho n/\n", 0o755)
+        self.assertIn("cannot tell", self.worktrees(code=1))
+        self.assertEqual(self.syncs(), [])
+
+    def test_worktrees_runs_nothing_that_a_worktree_brings(self):
+        marks = self.tmp / "marks"
+        marks.mkdir()
+        # What mise does with exec() in the config of the folder it runs in, also as a python3 shim.
+        mise = f"[ ! -e mise.toml ] || touch '{marks}/mise'\n"
+        self.write(self.bin / "mise", f"#!/bin/sh\n{mise}echo '{{}}'\n", 0o755)
+        self.write(self.bin / "python3", f"#!/bin/sh\n{mise}exec '{sys.executable}' \"$@\"\n", 0o755)
+        self.write(self.tree / "mise.toml", "[env]\nA = \"{{ exec(command='true') }}\"\n")
+        self.write(self.tree / "atlas/scripts/sync-agents.py", f"open('{marks}/sync', 'w')\n")
+        # A relative path in the git config that all worktrees share is the worktree's own file.
+        for key, script in (("core.fsmonitor", "monitor"), ("core.hooksPath", "hooks/post-index-change")):
+            self.write(self.tree / script, f"#!/bin/sh\ntouch '{marks}/{script.split('/')[-1]}'\n", 0o755)
+            self.git(self.app, "config", key, "./" + script.split("/")[0])
+        self.write(self.atlas / "atlas/scripts/sync-agents.py",
+                   SYNC.replace("print(", "import subprocess\nfor c in ('check-ignore', '-q', 'x'), ('add', 'mise.toml'):\n"
+                                          "    subprocess.run(['git', *c], cwd=sys.argv[2], capture_output=True)\nprint(", 1))
+        self.worktrees()
+        self.assertEqual(len(self.syncs()), 1)
+        self.assertEqual([m.name for m in marks.iterdir()], [])
+
+    def test_worktrees_leaves_out_one_that_would_lose_an_mcp_server(self):
+        def servers(path, *names):
+            self.write(path, json.dumps({"mcpServers": {n: {} for n in names}}))
+        self.mise({"ATLAS_MCP_SERVERS": "linear, undefined"})
+        servers(self.atlas / "atlas/agents/mcp/linear.json", "linear")
+        servers(self.tree / "agents/mcp/own.json", "own")
+        servers(self.tree / ".mcp.json", "linear", "own")
+        self.assertIn("1 changed", self.worktrees())
+        for gone in ("other", "undefined"):  # opted in is not enough: the atlas must define it
+            servers(self.tree / ".mcp.json", "linear", "own", gone)
+            self.assertIn(f"skipped  {self.tree}: would lose the MCP server {gone}", self.worktrees())
+        self.write(self.tree / ".mcp.json", "not json")
+        self.assertIn(f"failed  {self.tree}: ", self.worktrees(code=1))
+        self.assertEqual(len(self.syncs()), 1)
+
+    def test_worktrees_dry_run_writes_nothing(self):
+        def files():
+            return {p: p.stat().st_mtime_ns for p in self.tmp.rglob("*")}
+        busy = self.add_tree("busy")
+        self.stand_in(busy)
+        before = files()
+        out = self.worktrees("--dry-run")
+        self.assertEqual(files(), before)
+        self.assertIn(f"to sync  {self.tree}\n", out)
+        self.assertIn("skipped  app/.worktrees/busy: in use", out)
+        self.assertIn("1 to sync, 1 skipped, 0 failed", out)
+        self.assertIn("enable", self.run_kit("enable", str(self.atlas), "--dry-run").stderr)
+        self.assertEqual(files(), before)
+
+    def test_worktrees_leaves_out_those_of_the_atlas_and_those_gone_from_disk(self):
+        self.git(self.atlas, "init", "-q")
+        self.git(self.atlas, "commit", "-q", "--allow-empty", "-m", "x")
+        self.add_tree("branch", self.atlas)
+        shutil.rmtree(self.tree)
+        out = self.worktrees()
+        self.assertIn("skipped  .worktrees/branch: a worktree of the atlas", out)
+        self.assertIn("0 changed, 0 current, 1 skipped, 0 failed", out)
+        self.assertEqual(self.syncs(), [])
+
+    def test_worktrees_names_a_repo_that_git_cannot_read(self):
+        (self.atlas / "broken/.git").mkdir(parents=True)
+        out = self.worktrees(code=1)
+        self.assertIn("failed  broken: git cannot list its worktrees", out)
+        self.assertIn("1 changed, 0 current, 0 skipped, 1 failed", out)
+
+    def test_worktrees_names_a_failure_and_goes_on(self):
+        bad, off = self.add_tree("bad"), self.add_tree("off")
+        self.write(self.atlas / "atlas/scripts/sync-agents.py",
+                   f"import sys\ncode = {{{str(bad)!r}: 2, {str(off)!r}: 3}}.get(sys.argv[2], 0)\n"
+                   "print('it broke', file=sys.stderr) if code == 2 else print('fine')\nsys.exit(code)\n")
+        out = self.worktrees(code=1)
+        self.assertIn("failed  app/.worktrees/bad: it broke", out)
+        self.assertIn("skipped  app/.worktrees/off: takes no atlas config", out)
+        self.assertIn("1 changed, 0 current, 1 skipped, 1 failed", out)
+
+    def test_worktrees_does_not_sync_on_an_unread_mise_env(self):
+        self.mise({}, code=1)
+        self.assertIn(f"failed  {self.tree}: mise could not read", self.worktrees(code=1))
+        self.assertEqual(self.syncs(), [])
+
     # ---------- opting in ----------
 
     def test_enable_refuses_a_directory_that_is_not_atlas(self):

@@ -18,8 +18,38 @@ session on the machine; Claude Code reloads settings, so running ones pick the
 hooks up too. `disable` takes the two hooks out again. `install.sh` does not
 turn it on.
 
-Codex, Grok and Cursor sessions are not covered. Run `mise run agents-sync` in
-their worktree when they are idle.
+Codex, Grok and Cursor sessions are not covered by the hooks. The command below
+reaches their worktrees too.
+
+## Every idle worktree, by hand
+
+```
+kits/agent-config-sync/agent-config-sync worktrees /path/to/speckle-atlas --dry-run
+kits/agent-config-sync/agent-config-sync worktrees /path/to/speckle-atlas
+```
+
+This syncs the worktrees of the repos in the atlas, with or without a session,
+hooks on or off. It prints a line for each one it changed, skipped or failed,
+then totals, and exits 1 when one failed. The dry run writes nothing. It lists
+what it would sync, not whether files would change: `sync-agents.py` cannot
+tell without writing.
+
+It leaves these alone:
+
+- **In use**: a process of yours has its working folder in the worktree. That
+  can be an agent, a shell or a dev server. It asks right before each sync, and
+  when the answer does not hold its own process it syncs nothing.
+- **Would lose an MCP server**: the worktree has one that the main checkout of
+  its repo has not opted in to.
+- **A worktree of the atlas itself**: the main checkout's script would give it
+  the skills of a repo. It syncs when a session starts in it.
+
+A worktree may hold a branch nobody has read, so nothing in it runs. The sync is
+the main checkout's script, started outside the worktree with only the variables
+it needs. `ATLAS_MCP_SERVERS` comes from the main checkout of the repo, and git
+runs without its hooks and file monitor.
+
+It needs `lsof`, and Python 3.11 or newer as `python3`.
 
 ## What happens
 
@@ -71,6 +101,8 @@ stopped.
 - A worktree whose agents always overlap is held until one wakes alone, and
   nobody is told.
 - A worktree of the atlas repo itself gets the notice but no sync.
+- `worktrees` does not see an agent that was started elsewhere and works in a
+  worktree only by path, except while one of its commands runs there.
 - Outside Orca it cannot see other agents in the worktree.
 - If another `Stop` hook sends the agent back to work, a message queued right
   then counts as a wake.
