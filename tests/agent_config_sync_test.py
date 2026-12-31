@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -260,7 +261,15 @@ class AgentConfigSync(unittest.TestCase):
 
     # ---------- every idle worktree, by hand ----------
 
-    def worktrees(self, *flags, code=0):
+    def age(self):
+        """Make every file an hour old, the logs of git too: nobody works here now."""
+        for path in self.tmp.rglob("*"):
+            if path.is_file():
+                os.utime(path, (time.time() - 3600,) * 2)
+
+    def worktrees(self, *flags, code=0, aged=True):
+        if aged:
+            self.age()
         out = self.run_kit("worktrees", str(self.atlas), *flags, cwd=self.tmp)
         self.assertEqual((out.returncode, out.stderr), (code, ""), out.stdout)
         return out.stdout
@@ -315,11 +324,16 @@ class AgentConfigSync(unittest.TestCase):
         self.write(self.tree / "mise.toml", "[env]\nA = \"{{ exec(command='true') }}\"\n")
         self.write(self.tree / "atlas/scripts/sync-agents.py", f"open('{marks}/sync', 'w')\n")
         # A relative path in the git config that all worktrees share is the worktree's own file.
-        for key, script in (("core.fsmonitor", "monitor"), ("core.hooksPath", "hooks/post-index-change")):
+        self.write(self.tree / ".gitattributes", "* filter=own\n")
+        self.write(self.tree / "file", "one\n")
+        self.git(self.tree, "add", "file")
+        self.git(self.tree, "commit", "-q", "-m", "x")
+        self.write(self.tree / "file", "two\n")  # the same size, so git status has to read it, through the filter
+        for key, script in (("core.fsmonitor", "monitor"), ("core.hooksPath", "hooks/post-index-change"), ("filter.own.clean", "filter")):
             self.write(self.tree / script, f"#!/bin/sh\ntouch '{marks}/{script.split('/')[-1]}'\n", 0o755)
             self.git(self.app, "config", key, "./" + script.split("/")[0])
         self.write(self.atlas / "atlas/scripts/sync-agents.py",
-                   SYNC.replace("print(", "import subprocess\nfor c in ('check-ignore', '-q', 'x'), ('add', 'mise.toml'):\n"
+                   SYNC.replace("print(", "import subprocess\nfor c in ('check-ignore', '-q', 'x'), ('read-tree', 'HEAD'):\n"
                                           "    subprocess.run(['git', *c], cwd=sys.argv[2], capture_output=True)\nprint(", 1))
         self.worktrees()
         self.assertEqual(len(self.syncs()), 1)
@@ -345,8 +359,9 @@ class AgentConfigSync(unittest.TestCase):
             return {p: p.stat().st_mtime_ns for p in self.tmp.rglob("*")}
         busy = self.add_tree("busy")
         self.stand_in(busy)
+        self.age()
         before = files()
-        out = self.worktrees("--dry-run")
+        out = self.worktrees("--dry-run", aged=False)
         self.assertEqual(files(), before)
         self.assertIn(f"to sync  {self.tree}\n", out)
         self.assertIn("skipped  app/.worktrees/busy: in use", out)
@@ -379,6 +394,40 @@ class AgentConfigSync(unittest.TestCase):
         self.assertIn("failed  app/.worktrees/bad: it broke", out)
         self.assertIn("skipped  app/.worktrees/off: takes no atlas config", out)
         self.assertIn("1 changed, 0 current, 1 skipped, 1 failed", out)
+
+    def test_worktrees_leaves_out_one_with_a_file_changed_or_added_lately(self):
+        self.write(self.tree / "file", "x\n")
+        self.write(self.tree / ".gitignore", "ignored\n")
+        self.git(self.tree, "add", "-A")
+        self.git(self.tree, "commit", "-q", "-m", "x")
+        for name in ("file", "deep/new file"):
+            self.age()
+            self.write(self.tree / name, "work\n")
+            self.assertIn(f"skipped  {self.tree}: worked on in the last 30 minutes", self.worktrees(aged=False), name)
+        self.age()
+        self.write(self.tree / "ignored", "such as the output of a sync\n")
+        self.assertIn(f"changed  {self.tree}", self.worktrees(aged=False))
+
+    def test_worktrees_leaves_out_one_where_head_moved_lately(self):
+        self.age()
+        self.git(self.tree, "commit", "-q", "--allow-empty", "-m", "done, and no file changed")
+        self.assertIn(f"skipped  {self.tree}: worked on in the last 30 minutes", self.worktrees(aged=False))
+
+    def test_worktrees_does_not_take_its_own_change_for_work(self):
+        text = "Mine.\n<!-- atlas:shared:begin -->\n{}\n<!-- atlas:shared:end -->\nAlso mine.\n"
+        self.write(self.tree / "AGENTS.md", text.format("old"))
+        self.git(self.tree, "add", "-A")
+        self.git(self.tree, "commit", "-q", "-m", "x")
+        self.age()
+        self.write(self.tree / "AGENTS.md", text.format("new"))
+        self.assertIn(f"changed  {self.tree}", self.worktrees(aged=False))
+        self.write(self.tree / "AGENTS.md", text.format("new") + "Work.\n")
+        self.assertIn(f"skipped  {self.tree}: worked on", self.worktrees(aged=False))
+
+    def test_worktrees_takes_one_it_cannot_read_as_in_use(self):
+        (self.app / ".git/worktrees/tree/logs/HEAD").unlink()
+        self.assertIn(f"skipped  {self.tree}: may be in use, as its state cannot be read", self.worktrees())
+        self.assertEqual(self.syncs(), [])
 
     def test_worktrees_does_not_sync_on_an_unread_mise_env(self):
         self.mise({}, code=1)

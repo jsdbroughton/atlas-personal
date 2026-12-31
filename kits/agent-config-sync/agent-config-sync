@@ -100,6 +100,16 @@ def neighbour_working(top):
 
 # ---------- every idle worktree, by hand ----------
 
+RECENT = 30  # minutes
+BLOCK = re.compile("<!-- atlas:shared:begin -->.*?<!-- atlas:shared:end -->", re.S)  # what a sync writes in AGENTS.md
+# For a step in a worktree. No PATH of the caller: a mise shim evaluates the config where it stands.
+# git would start a monitor that the shared git config names by a relative path.
+BARE = {"PATH": "/usr/bin:/bin", "GIT_CONFIG_COUNT": "2",
+        "GIT_CONFIG_KEY_0": "core.fsmonitor", "GIT_CONFIG_VALUE_0": "false",
+        "GIT_CONFIG_KEY_1": "core.hooksPath", "GIT_CONFIG_VALUE_1": "/dev/null",
+        **{k: os.environ[k] for k in ("HOME", "ATLAS_PERSONAL_DIR") if k in os.environ}}
+
+
 def identity(path):
     try:
         found = os.stat(path)
@@ -124,6 +134,26 @@ def in_use(top):
     return identity(top) in {identity(p) for f in folders.values() for p in (f, *f.parents)}
 
 
+def worked_on_lately(top):
+    """Has HEAD moved here, or was a file that git does not ignore written, in the last RECENT minutes?
+    An agent with its session elsewhere is in no process list between its commands."""
+    def ask(*args):  # names and stored text only: git status would start a filter of the worktree
+        done = run(["git", "-C", str(top), *args], "/", BARE)
+        done.check_returncode()
+        return done.stdout
+
+    def lately(path):
+        return time.time() - path.lstat().st_mtime < RECENT * 60
+
+    if lately(Path(ask("rev-parse", "--absolute-git-dir").strip()) / "logs/HEAD"):
+        return True
+    names = set(ask("ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0")) - {""}
+    recent = {name for name in names if os.path.lexists(top / name) and lately(top / name)}
+    if recent == {"AGENTS.md"}:
+        return BLOCK.sub("", (top / "AGENTS.md").read_text()) != BLOCK.sub("", ask("cat-file", "blob", "HEAD:AGENTS.md"))
+    return bool(recent)
+
+
 def lost_servers(top, atlas, wanted):
     """The MCP servers this worktree has now and would not have after a sync."""
     def names(*files):
@@ -138,6 +168,11 @@ def sync_idle(top, repo, atlas, dry):
         return "skipped", "a worktree of the atlas, which syncs when a session starts in it"
     if in_use(top):
         return "skipped", "in use"
+    try:
+        if worked_on_lately(top):
+            return "skipped", f"worked on in the last {RECENT} minutes"
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return "skipped", "may be in use, as its state cannot be read"
     # As in sync(), and mise must not create a .venv in the main checkout for a question.
     mise = run(["mise", "env", "--json"], repo, {**os.environ, "MISE_PYTHON_UV_VENV_AUTO": "false"})
     if mise.returncode != 0:
@@ -148,13 +183,8 @@ def sync_idle(top, repo, atlas, dry):
         return "skipped", f"would lose the MCP server {', '.join(sorted(lost))}, which {repo.name} has not opted in to"
     if dry:
         return "to sync", ""
-    # No python3 from PATH and not from inside the worktree: a mise shim evaluates the config where it
-    # stands. git would start a monitor that the shared git config names by a relative path.
-    env = {"PATH": "/usr/bin:/bin", "ATLAS_MCP_SERVERS": wanted, "GIT_CONFIG_COUNT": "2",
-           "GIT_CONFIG_KEY_0": "core.fsmonitor", "GIT_CONFIG_VALUE_0": "false",
-           "GIT_CONFIG_KEY_1": "core.hooksPath", "GIT_CONFIG_VALUE_1": "/dev/null",
-           **{k: os.environ[k] for k in ("HOME", "ATLAS_PERSONAL_DIR") if k in os.environ}}
-    done = run([sys.executable, str(atlas / SYNC), "--repo", str(top), "--hook"], atlas, env, timeout=40)
+    done = run([sys.executable, str(atlas / SYNC), "--repo", str(top), "--hook"], atlas,
+               {**BARE, "ATLAS_MCP_SERVERS": wanted}, timeout=40)
     if done.returncode == 3:
         return "skipped", "takes no atlas config"
     if done.returncode != 0:
