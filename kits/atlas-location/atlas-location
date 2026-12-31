@@ -1,0 +1,422 @@
+#!/usr/bin/env python3
+"""atlas-location: is all Speckle work inside the atlas folder?
+
+  atlas-location             check, give Orca projects their worktree location, list what is misplaced
+  atlas-location --dry-run   the same, changing nothing
+  atlas-location enable <atlas>   check at every session start (a hook in ~/.claude/settings.json)
+  atlas-location disable     take the hook out again
+  atlas-location ensure      put the hook back if it was enabled and got lost (install.sh runs this)
+  atlas-location hook        what the hook runs
+
+<atlas> is the atlas main checkout, the directory install.sh takes.
+Exit by hand: 0 all is well, 1 something is misplaced, 2 nothing found but not everything was checked.
+
+It moves and deletes nothing. README.md beside this file says why it works this way.
+"""
+
+import json
+import os
+import re
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+
+HERE = Path(__file__).resolve()
+KIT = "kits/atlas-location/atlas-location"  # marks our hook entry
+SETTINGS = Path("~/.claude/settings.json").expanduser()
+ENABLED = Path("~/.config/atlas-location/atlas").expanduser()  # there while the check is on; holds the atlas path
+SYNC = "atlas/scripts/sync-agents.py"
+TREES = ".worktrees"
+HOOK_SECONDS, HAND_SECONDS = 3, 30
+
+
+class NotChecked(Exception):
+    pass
+
+
+def run(cmd, no=()):
+    """Output, or None for an exit code in `no`."""
+    try:
+        done = subprocess.run(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    except OSError as e:
+        raise NotChecked(f"{cmd[0]}: {e.strerror}")
+    if done.returncode in no:
+        return None
+    if done.returncode:
+        raise NotChecked((re.search(r'"code":\s*"(\w+)"', done.stdout) or [0, f"{cmd[0]} exit {done.returncode}"])[1])
+    return done.stdout
+
+
+def why(e):
+    return str(e) if isinstance(e, NotChecked) else type(e).__name__
+
+
+def git(cwd, *args, no=()):
+    return run(["git", "-C", str(cwd), *args], no)
+
+
+def orca(*args):
+    try:
+        rows = json.loads(run(["orca", "project", *args, "--json"]))["result"]
+        return [(r["id"], Path(r["path"]), r.get("worktreeBasePath")) for r in rows["setups"] if r.get("hostId", "local") == "local"]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise NotChecked("its answer has a form this check does not know")
+
+
+def has_git(folder):
+    """Is this a checkout? A folder that will not say is not a no."""
+    try:
+        os.stat(folder / ".git")
+        return True
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError as e:
+        raise NotChecked(e.strerror)
+
+
+class Checkout:
+    """The repository a folder belongs to: its main checkout, all its worktrees, its Speckle name or None."""
+
+    def __init__(self, folder):
+        listed = git(folder, "worktree", "list", "--porcelain")
+        self.trees = [Path(line[9:]) for line in listed.splitlines() if line.startswith("worktree ")]
+        self.main = self.trees[0]
+        remotes = git(folder, "config", "--get-regexp", r"^remote\..*\.url$", no=(1,)) or ""
+        name = re.search(r"[:/]specklesystems/([^/\s]+?)(?:\.git)?/?$", remotes, re.I | re.M)
+        self.name = name and name[1]
+
+
+class Check:
+    def __init__(self, atlas, repair):
+        self.atlas, self.repair = atlas, repair
+        self.misplaced = {}  # real path -> Checkout
+        self.homes = {}  # Speckle name -> main checkout in the atlas
+        self.settings, self.repaired, self.unchecked = [], [], []
+        self.open = ["the rest"]  # what is still to be checked, for a run that is cut off
+        self.here = self.here_real = None  # the session's checkout, when it is a Speckle one
+        self.takes_skills = False
+        self.pool = ThreadPoolExecutor(12)
+        self.seen = {}
+
+    def inside(self, path):
+        real = Path(os.path.realpath(path))
+        return any(p.exists() and os.path.samefile(p, self.atlas) for p in (real, *real.parents))
+
+    def judge(self, checkout):
+        if not checkout or not checkout.name:
+            return
+        if self.inside(checkout.main):
+            self.homes.setdefault(checkout.name.lower(), checkout.main)
+        right = os.path.realpath(checkout.main / TREES)
+        for tree in checkout.trees:
+            real = os.path.realpath(tree)
+            if os.path.exists(real) and not (self.inside(real) and (tree == checkout.main or os.path.dirname(real) == right)):
+                self.misplaced[real] = checkout
+
+    # ---------- the parts ----------
+
+    def look_here(self, cwd):
+        """The session's own checkout. Inside a submodule that is the checkout around it."""
+        if not any(has_git(p) for p in (cwd, *cwd.parents)):
+            return
+        lines = [str(cwd)]
+        while True:
+            lines = git(lines[0], "rev-parse", "--show-superproject-working-tree", "--show-toplevel").splitlines()
+            if len(lines) == 1:
+                break
+        checkout = Checkout(lines[0])
+        if checkout.name:
+            self.here, self.here_real = Path(lines[0]), os.path.realpath(lines[0])
+            self.takes_skills = git(self.here, "check-ignore", "-q", ".claude/skills/", no=(1,)) is not None
+            self.judge(checkout)
+
+    def look(self, folders):
+        started = {}
+        for folder in folders:
+            real = os.path.realpath(folder)
+            if real not in self.seen:
+                self.seen[real] = self.pool.submit(lambda f=folder: Checkout(f) if has_git(f) else None)
+                started[self.seen[real]] = folder
+        for done in as_completed(started):
+            try:
+                self.judge(done.result())
+            except Exception as e:  # one odd repository must not hide the others
+                self.unchecked.append(f"{started[done]} ({why(e)})")
+
+    def children(self, folder, depth=1):
+        """Checkouts in a folder. A repository's own worktrees come from git, not from here."""
+        found = []
+        try:
+            for child in sorted(folder.iterdir()):
+                if child.name.startswith("."):
+                    continue
+                try:
+                    if has_git(child):
+                        found.append(child)
+                    elif depth > 1 and child.is_dir():
+                        found += self.children(child, depth - 1)
+                except NotChecked as e:
+                    self.unchecked.append(f"{child} ({e})")
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            self.unchecked.append(f"{folder} ({e.strerror})")
+        return found
+
+    def scan(self, cwd=None):
+        if cwd:
+            try:
+                self.look_here(cwd)
+            except NotChecked as e:
+                self.unchecked.append(f"{cwd} ({e})")
+        self.open = ["the Orca projects", "the repositories"]
+        asked = self.pool.submit(orca, "setups")
+        orca_home = Path("~/orca").expanduser()
+        self.look([
+            self.atlas, *self.children(self.atlas),
+            *self.children(self.atlas.parent),  # where a clone made by hand lands
+            *self.children(orca_home / "workspaces", 2), *self.children(orca_home / "projects", 2),  # Orca's own places
+        ])
+        self.open.remove("the repositories")
+        try:
+            projects = asked.result()
+            self.look([path for _, path, _ in projects])
+            self.locations(projects)
+        except NotChecked as e:
+            self.unchecked.append(f"the Orca projects ({e})")
+        self.open.clear()
+
+    def locations(self, projects):
+        unset = []
+        for key, path, location in projects:
+            found = self.seen[os.path.realpath(path)]
+            if found.exception() or not found.result() or not found.result().name or not self.inside(path):
+                continue
+            if not location:
+                unset.append((key, path))
+            elif os.path.realpath(path / location) != os.path.realpath(path / TREES):
+                self.settings.append((path.name, f"Orca puts new worktrees of {path} in {location}, which somebody chose.",
+                                      self.set_command(key)))
+        if not self.repair:
+            self.settings += [(p.name, f"Orca has no worktree location for {p}, so new ones go to ~/orca/workspaces.",
+                               "atlas-location") for _, p in unset]
+            return
+        self.open[:] = [f"the Orca location of {p.name}" for _, p in unset] or self.open
+        tried = []
+        for key, path in unset:
+            if self.ignore(path):
+                tried.append((key, path))
+                try:
+                    orca("setup-update", "--setup", key, "--worktree-base-path", TREES)
+                except NotChecked:
+                    pass  # the read-back decides
+            else:
+                self.settings.append((path.name, f"{path} does not ignore {TREES}/ in git, so Orca got no location for it.",
+                                      f"git -C {shlex.quote(str(path))} check-ignore -v {TREES}/x"))
+        now = {key: location for key, _, location in orca("setups")} if tried else {}
+        for key, path in tried:
+            if now.get(key) == TREES:
+                self.repaired.append(path.name)
+            else:
+                self.settings.append((path.name, f"Setting Orca's worktree location for {path} did not take.", self.set_command(key)))
+
+    def set_command(self, key):
+        return f"orca project setup-update --setup {shlex.quote(key)} --worktree-base-path {TREES}"
+
+    def ignore(self, repo):
+        """Make git ignore .worktrees/ here, in this clone only."""
+        ignored = lambda: git(repo, "check-ignore", "-q", f"{TREES}/x", no=(1,)) is not None
+        if not ignored():
+            exclude = Path(git(repo, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude").strip())
+            exclude.parent.mkdir(exist_ok=True)
+            text = exclude.read_text() if exclude.exists() else ""
+            with open(exclude, "a") as f:
+                f.write(("\n" if text and not text.endswith("\n") else "") + f"{TREES}/\n")
+        return ignored()
+
+    # ---------- what it says ----------
+
+    def home(self, checkout):
+        """Where this repository belongs: (its main checkout in the atlas, is it there?)"""
+        if self.inside(checkout.main):
+            return checkout.main, True
+        known = self.homes.get(checkout.name.lower())
+        return known or self.atlas / checkout.name, bool(known)
+
+    def not_checked(self):
+        return self.unchecked + self.open
+
+    def for_session(self):
+        said = []
+        if self.here_real in self.misplaced:
+            checkout = self.misplaced[self.here_real]
+            home, there = self.home(checkout)
+            at = shlex.quote(str(home))
+            clone = "" if there else f"gh repo clone specklesystems/{checkout.name} {at} && "
+            said.append(
+                f"This session is in a Speckle checkout {'in the wrong folder of' if self.inside(self.here) else 'outside'} the atlas: "
+                f"{self.here}. It belongs in {home}/{TREES}/. Before you start work, make a worktree there and work in that one: "
+                f"`{clone}git -C {at} fetch -q origin && git -C {at} worktree add --no-track -b <branch> {TREES}/<name> origin/HEAD`. "
+                f"If work is already under way here, tell the person first. Do not move or delete this checkout: "
+                f"an agent or a build may be using it.")
+        if self.takes_skills and not (self.here / ".claude/skills").is_dir():
+            said.append(f"{self.here} has no .claude/skills. Unless a sync is still running, run: "
+                        f"python3 {shlex.quote(str(self.atlas / SYNC))} --hook --repo {shlex.quote(str(self.here))}")
+        others = [Path(p).name for p in sorted(self.misplaced) if p != self.here_real]
+        others += [f"the Orca setting of {name}" for name, _, _ in self.settings]
+        if others:
+            said.append(f"{'Also not' if self.here_real in self.misplaced else 'Speckle work not'} in its place in the atlas: {some(others)}. "
+                        "Run `atlas-location` for the list and the safe steps.")
+        if self.repaired:
+            said.append(f"Now set the Orca worktree location {TREES} for {some(self.repaired)}.")
+        if self.not_checked():
+            said.append(f"It could not check {some(self.not_checked())}.")
+        return "atlas-location: " + " ".join(said) if said else ""
+
+    def for_person(self):
+        said = [f"set the Orca worktree location {TREES} for {name}" for name in self.repaired]
+        for real, checkout in sorted(self.misplaced.items()):
+            home, there = self.home(checkout)
+            old, new = shlex.quote(real), shlex.quote(str(home))
+            if real != os.path.realpath(checkout.main):
+                said += [f"MISPLACED  {real}", f"  a worktree of {checkout.main}; it belongs in {home}/{TREES}/"]
+                if home == checkout.main:
+                    said += ["  When no agent, terminal or build uses it:",
+                             f"    mkdir -p {shlex.quote(str(home / TREES))} && git -C {new} worktree move {old} {shlex.quote(str(home / TREES / Path(real).name))}",
+                             f"  Git refuses that for one with submodules: see Worktrees in {self.atlas}/atlas/ways-of-working.md"]
+                else:
+                    said.append("  Its main checkout is misplaced as well: push its branch and go on in a worktree of the one in the atlas.")
+            elif there:
+                said += [f"MISPLACED  {real}", f"  a clone; the atlas has this repository: push its branches, then go on in a worktree of {home}"]
+            else:
+                said += [f"MISPLACED  {real}", "  a clone the atlas does not have. When no agent, terminal or build uses it:",
+                         f"    mv {old} {new}"]
+        for _, problem, command in self.settings:
+            said += [f"SETTING    {problem}", f"    {command}"]
+        said += [f"NOT CHECKED  {what}" for what in self.not_checked()]
+        if not (self.misplaced or self.settings or self.not_checked()):
+            said.append(f"all Speckle work found is in its place in {self.atlas}")
+        return "\n".join(said)
+
+
+def some(names):
+    return ", ".join(names[:4]) + (f" and {len(names) - 4} more" if len(names) > 4 else "")
+
+
+# ---------- the two ways to run it ----------
+
+def atlas_path():
+    named = ENABLED.read_text().strip() if ENABLED.exists() else os.environ.get("ATLAS_ROOT", "")
+    if not named or not (Path(named) / SYNC).is_file():
+        raise NotChecked(f"{named or 'no folder'} is not the atlas; run atlas-location enable <atlas>")
+    return Path(named).resolve()
+
+
+def hook_json(text):
+    """The agent reads additionalContext, the person systemMessage. Grok takes only the second."""
+    return json.dumps({"systemMessage": text, "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}})
+
+
+def check(hook, repair=True):
+    """Runs the check, says what it found and ends the process. One alarm covers everything: git, Orca, slow folders."""
+    checker = None
+    seconds = HOOK_SECONDS if hook else HAND_SECONDS
+
+    def finish(*cut_off):
+        trouble = checker.unchecked + checker.open
+        if cut_off:
+            checker.open = [f"{what} (no answer in {seconds} s)" for what in checker.open]
+        text = checker.for_session() if hook else checker.for_person()
+        if text:
+            print(hook_json(text) if hook else text, flush=True)
+        # Not sys.exit: that would wait for a thread that still hangs.
+        os._exit(0 if hook else 1 if checker.misplaced or checker.settings else 2 if trouble else 0)
+
+    try:
+        cwd = Path(json.load(sys.stdin)["cwd"]) if hook else None
+        checker = Check(atlas_path(), repair)
+    except Exception as e:  # said, never raised: a check that broke must not look like a pass
+        text = f"atlas-location: could not check anything: {why(e)}"
+        print(hook_json(text) if hook else text)
+        sys.exit(0 if hook else 2)
+    signal.signal(signal.SIGALRM, finish)
+    signal.alarm(seconds)
+    try:
+        checker.scan(cwd)
+    except Exception as e:
+        checker.open = [f"{what} ({why(e)})" for what in checker.open]
+    signal.alarm(0)
+    finish()
+
+
+# ---------- opting in ----------
+
+def switch(on):
+    """Our hook in, or out. True when the settings changed."""
+    if not SETTINGS.is_file():
+        sys.exit(f"atlas-location: {SETTINGS} is absent; nothing changed")
+    common = subprocess.run(["git", "-C", str(HERE.parent), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                            capture_output=True, text=True).stdout.strip()
+    command = Path(common).parent / KIT if common else HERE  # the clone, never a worktree that goes away
+    if on and not os.access(command, os.X_OK):
+        sys.exit(f"atlas-location: {command} is not there to run; merge this kit and pull the clone first")
+    data = json.loads(SETTINGS.read_text())
+    before = json.dumps(data)
+    hooks = data.setdefault("hooks", {})
+    groups = []
+    for group in hooks.get("SessionStart", []):
+        others = [h for h in group.get("hooks", []) if KIT not in h.get("command", "")]
+        if others or not group.get("hooks"):
+            groups.append({**group, "hooks": others})
+    if on:
+        lost = hook_json("atlas-location: could not run, so nothing was checked. Look at the hook in ~/.claude/settings.json.")
+        groups.append({"hooks": [{"type": "command", "timeout": 10,
+                                  "command": f"{shlex.quote(str(command))} hook 2>/dev/null || echo {shlex.quote(lost)}"}]})
+    if groups:
+        hooks["SessionStart"] = groups
+    else:
+        hooks.pop("SessionStart", None)
+    if json.dumps(data) == before:
+        return False
+    backup = f"{SETTINGS}.bak.{time.strftime('%Y%m%d%H%M%S')}"
+    shutil.copy2(SETTINGS, backup)
+    target = SETTINGS.resolve()
+    tmp = target.with_name(f"{target.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    shutil.copymode(target, tmp)
+    os.replace(tmp, target)
+    print(f"atlas-location: {'on' if on else 'off'} in {SETTINGS} (was: {backup})")
+    return True
+
+
+def main(argv):
+    if argv in ([], ["--dry-run"]):
+        check(hook=False, repair=not argv)
+    elif argv == ["hook"]:
+        check(hook=True)
+    elif argv[0] == "enable" and len(argv) == 2:
+        atlas = Path(argv[1]).resolve()
+        if not (atlas / SYNC).is_file():
+            sys.exit(f"atlas-location: {atlas} has no {SYNC}")
+        if not switch(True):
+            print("atlas-location: already on")
+        ENABLED.parent.mkdir(parents=True, exist_ok=True)
+        ENABLED.write_text(f"{atlas}\n")
+    elif argv == ["disable"]:
+        ENABLED.unlink(missing_ok=True)
+        if not switch(False):
+            print("atlas-location: already off")
+    elif argv == ["ensure"]:
+        if ENABLED.exists():
+            switch(True)
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

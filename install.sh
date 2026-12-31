@@ -22,6 +22,7 @@ chmod +x "$repo/bin/budget-watch"
 ln -sfn "$repo/bin/budget-watch" "$HOME/.local/bin/budget-watch"
 chmod +x "$repo/bin/rag" "$repo/bin/rag-scan"
 ln -sfn "$repo/bin/rag" "$HOME/.local/bin/rag"
+ln -sfn "$repo/kits/atlas-location/atlas-location" "$HOME/.local/bin/atlas-location"
 chmod +x "$repo/skills/momus/scripts/review-engine.sh"
 
 # Point a harness's required filename at AGENTS.md. The repo keeps one file.
@@ -210,6 +211,10 @@ for name in ("poppins", "wassup", "replies-you-owe"):
         soul.write_text(new)
         print(f"install: budget-watch rule in {soul}")
 PY
+
+# Puts its session-start hook back if it went missing. It stays off until
+# `atlas-location enable`, and after `atlas-location disable`.
+"$repo/kits/atlas-location/atlas-location" ensure || echo "install: atlas-location could not check its hook"
 
 if [[ -n "$atlas_main" ]]; then
   dest="$atlas_main/personal"
