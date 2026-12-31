@@ -39,6 +39,9 @@ It leaves these alone:
 - **In use**: a process of yours has its working folder in the worktree. That
   can be an agent, a shell or a dev server. It asks right before each sync, and
   when the answer does not hold its own process it syncs nothing.
+- **Worked on in the last 30 minutes**: a file that git does not ignore was
+  written, or `HEAD` moved. What a sync writes in `AGENTS.md` does not count.
+  When this cannot be read, the worktree counts as in use.
 - **Would lose an MCP server**: the worktree has one that the main checkout of
   its repo has not opted in to.
 - **A worktree of the atlas itself**: the main checkout's script would give it
@@ -101,8 +104,10 @@ stopped.
 - A worktree whose agents always overlap is held until one wakes alone, and
   nobody is told.
 - A worktree of the atlas repo itself gets the notice but no sync.
-- `worktrees` does not see an agent that was started elsewhere and works in a
-  worktree only by path, except while one of its commands runs there.
+- `worktrees` cannot see an agent that was started elsewhere and works in a
+  worktree only by path, except while one of its commands runs there. The 30
+  minutes narrow this and do not remove it: an agent that has only read, only
+  deleted files, or paused for longer is missed.
 - Outside Orca it cannot see other agents in the worktree.
 - If another `Stop` hook sends the agent back to work, a message queued right
   then counts as a wake.
