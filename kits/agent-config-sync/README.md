@@ -54,6 +54,29 @@ runs without its hooks and file monitor.
 
 It needs `lsof`, and Python 3.11 or newer as `python3`.
 
+### Once an hour, by itself
+
+```
+kits/agent-config-sync/agent-config-sync worktrees /path/to/speckle-atlas --hourly on
+kits/agent-config-sync/agent-config-sync worktrees /path/to/speckle-atlas --hourly off
+```
+
+`on` loads a LaunchAgent that does the same with low priority, now and then every
+hour. `off` unloads it and removes its file. `install.sh` does neither. Run `on`
+again after a move of the clone or the atlas, or a change of `ATLAS_PERSONAL_DIR`:
+the job keeps the values of the shell that switched it on.
+
+- **Log**: `~/Library/Logs/agent-config-sync-worktrees.log`, one line per run and
+  one for each worktree that changed or failed. A failure has no reason there,
+  as that can be another tool's words. Run the command by hand to see it. The
+  log is cut to its last 50 KB when it is over 100 KB.
+- **When it fails**: with the hooks on, a new session says so when no run has
+  succeeded for a day, then once a day. A single failed run is only in the log.
+  A run succeeds when no worktree failed.
+- A run ends itself after 10 minutes. Two at once, or one beside a session
+  start, are safe: `sync-agents.py` locks each worktree.
+- It syncs nothing while the clone is not on `main`, as the hooks do.
+
 ## What happens
 
 1. The merge reaches the machine when the clone is pulled. The commit `main`

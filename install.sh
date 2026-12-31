@@ -121,7 +121,7 @@ PY
 
 # budget-watch prompt hooks. Each harness keeps its own hooks; this adds one
 # entry and backs the file up first. Re-running finds the entry and stops.
-python3 - "$HOME/.local/bin/budget-watch" "$repo/bots/budget-watch-rule.md" <<'PY'
+python3 - "$HOME/.local/bin/budget-watch" "$repo/bots/budget-watch-rule.md" "$repo/lib" <<'PY'
 import json, pathlib, shutil, sys, time
 
 bw, rule_file = sys.argv[1], pathlib.Path(sys.argv[2])
@@ -169,29 +169,13 @@ if (home / ".grok").is_dir() and (not grok.exists() or grok.read_text() != text)
 # An hourly recheck tells Jonathon a blocked pool has reset when no prompt runs around the reset.
 # It is launchd and not an Orca automation, which would spend an agent run on every check.
 if sys.platform == "darwin":
-    import os, plistlib, subprocess
+    sys.path.insert(0, sys.argv[3])
+    import hourly_job
     label = "com.jonathonbroughton.budget-watch-recheck"
-    job = home / f"Library/LaunchAgents/{label}.plist"
-    path = [home / ".local/bin", home / ".local/share/mise/shims", "/opt/homebrew/bin", "/usr/local/bin",
-            "/usr/bin", "/bin"]
-    plist = plistlib.dumps({
-        "Label": label,
-        "ProgramArguments": [bw, "recheck"],
-        "EnvironmentVariables": {"PATH": ":".join(map(str, path))},
-        "StandardErrorPath": str(home / "Library/Logs/budget-watch-recheck.log"),
-        "StartInterval": 3600,
-        "RunAtLoad": True,
-    })
-    domain = f"gui/{os.getuid()}"
-    loaded = subprocess.run(["launchctl", "print", f"{domain}/{label}"], capture_output=True).returncode == 0
-    if not loaded or not job.exists() or job.read_bytes() != plist:
-        job.parent.mkdir(parents=True, exist_ok=True)
-        job.write_bytes(plist)
-        if loaded:
-            subprocess.run(["launchctl", "bootout", f"{domain}/{label}"], capture_output=True)
-        done = subprocess.run(["launchctl", "bootstrap", domain, str(job)], capture_output=True, text=True)
-        print(f"install: loaded the hourly budget-watch recheck ({job})" if done.returncode == 0
-              else f"install: could not load {job}: {done.stderr.strip()}")
+    said = hourly_job.load(label, [bw, "recheck"], StandardErrorPath=str(home / "Library/Logs/budget-watch-recheck.log"))
+    if said is not None:
+        job = hourly_job.plist_path(label)
+        print(f"install: could not load {job}: {said}" if said else f"install: loaded the hourly budget-watch recheck ({job})")
 
 # The report-only home bots get the rule in their own SOUL.md. Ulmo's lives in this repo.
 begin, end = "<!-- budget-watch:begin -->", "<!-- budget-watch:end -->"
