@@ -6,6 +6,7 @@ tree, a worktree outside that tree, sync-agents.py, mise, orca and HOME.
 
 import json
 import os
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -47,6 +48,7 @@ class AgentConfigSync(unittest.TestCase):
         self.mise({"PATH": self.env["PATH"], "ATLAS_MCP_SERVERS": "linear", "SECRET": "s"})
 
         self.write(self.clone / KIT, SOURCE.read_text(), 0o755)
+        shutil.copytree(REPO / "lib", self.clone / "lib")
         self.git(self.clone, "init", "-q", "-b", "main")
         self.first = self.merge("AGENTS.md", "old rules\n")
         self.git(self.app.parent, "init", "-q", "-b", "main", "app")
@@ -433,6 +435,158 @@ class AgentConfigSync(unittest.TestCase):
         self.mise({}, code=1)
         self.assertIn(f"failed  {self.tree}: mise could not read", self.worktrees(code=1))
         self.assertEqual(self.syncs(), [])
+
+    # ---------- by itself, once an hour ----------
+
+    def hourly(self, word, code=0, **more):
+        """As launchd would when the word is run: its output is the log."""
+        out = self.run_kit("worktrees", str(self.atlas), "--hourly", word, **more)
+        self.assertEqual((out.returncode, out.stderr), (code, ""), out.stdout)
+        return out.stdout
+
+    def launchctl(self):
+        """A stand-in. Returns what it was asked to change so far, and holds the state in a file."""
+        on, asked = self.tmp / "loaded", self.tmp / "asked"
+        self.write(self.bin / "launchctl", f"""#!/bin/sh
+case $1 in
+print) [ -e '{on}' ]; exit ;;
+bootstrap) touch '{on}' ;;
+bootout) rm '{on}' ;;
+esac
+echo "$1 ${{2##*/}}" >> '{asked}'
+""", 0o755)
+        self.job = self.home / "Library/LaunchAgents/com.jonathonbroughton.agent-config-sync-worktrees.plist"
+        self.log = self.home / "Library/Logs/agent-config-sync-worktrees.log"
+        self.mark = self.home / ".local/state/agent-config-sync/hourly"
+        uid = os.getuid()
+        self.load, self.unload = f"bootstrap {uid}", f"bootout {self.job.stem}"
+        return lambda: asked.read_text().splitlines() if asked.exists() else []
+
+    def test_hourly_on_loads_the_job_and_does_so_again_only_when_needed(self):
+        asked = self.launchctl()
+        self.env["ATLAS_PERSONAL_DIR"] = "/skills"
+        before = (self.home / ".claude/settings.json").read_text()
+        self.assertIn("on, once an hour", self.hourly("on"))
+        job = plistlib.loads(self.job.read_bytes())
+        self.assertEqual(job["ProgramArguments"], [str(self.clone / KIT), "worktrees", str(self.atlas), "--hourly", "run"])
+        self.assertEqual((job["StartInterval"], job["ProcessType"], job["LowPriorityIO"], job["Nice"]), (3600, "Background", True, 10))
+        self.assertEqual(job["EnvironmentVariables"].pop("ATLAS_PERSONAL_DIR"), "/skills")
+        self.assertIn("/usr/sbin", job["EnvironmentVariables"].pop("PATH").split(":"))  # lsof
+        self.assertEqual(job["EnvironmentVariables"], {})
+        self.assertEqual(job["StandardOutPath"], str(self.log))
+        self.assertNotIn("StandardErrorPath", job)  # another tool's words could hold anything
+        self.assertIn("already on", self.hourly("on"))
+        self.assertEqual(asked(), [self.load])
+        (self.tmp / "loaded").unlink()  # launchd lost it, the file is as it was
+        self.hourly("on")
+        self.assertEqual(asked(), [self.load] * 2)
+        self.env["ATLAS_PERSONAL_DIR"] = "/other"
+        self.hourly("on")
+        self.assertEqual(asked(), [self.load] * 2 + [self.unload, self.load])
+        self.assertEqual((self.home / ".claude/settings.json").read_text(), before)
+
+    def test_hourly_off_leaves_nothing_that_runs(self):
+        asked = self.launchctl()
+        self.hourly("on")
+        self.assertIn("off", self.hourly("off"))
+        self.assertEqual(asked(), [self.load, self.unload])
+        self.assertFalse(self.job.exists() or self.mark.exists())
+        self.assertIn("already off", self.hourly("off"))
+        self.assertEqual(len(asked()), 2)
+
+    def test_hourly_on_says_when_it_did_not_load(self):
+        self.launchctl()
+        self.write(self.bin / "launchctl", "#!/bin/sh\necho 'not today' >&2\nexit 5\n", 0o755)
+        out = self.run_kit("worktrees", str(self.atlas), "--hourly", "on")
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("not today", out.stderr)
+        self.assertFalse(self.mark.exists())
+
+    def test_hourly_on_from_a_worktree_points_at_the_clone(self):
+        self.launchctl()
+        side = self.tmp / "side"
+        self.git(self.clone, "worktree", "add", "-q", str(side))
+        subprocess.run([sys.executable, str(side / KIT), "worktrees", str(self.atlas), "--hourly", "on"],
+                       env=self.env, check=True, capture_output=True)
+        self.assertEqual(plistlib.loads(self.job.read_bytes())["ProgramArguments"][0], str(self.clone / KIT))
+
+    def test_an_hourly_run_logs_what_changed_or_failed_and_no_words_of_another_tool(self):
+        self.launchctl()
+        self.hourly("on")
+        self.write(self.mark, json.dumps({"ok": 1}))
+        bad = self.add_tree("bad")
+        self.stand_in(self.add_tree("busy"))
+        self.write(self.atlas / "atlas/scripts/sync-agents.py",
+                   f"import sys\nbad = sys.argv[2] == {str(bad)!r}\n"
+                   "print('token=abc', file=sys.stderr) if bad else print('sync-agents: tree: skills 3')\nsys.exit(bad)\n")
+        self.age()
+        lines = self.hourly("run", code=1, cwd="/").splitlines()
+        self.assertEqual(lines[:-1], ["failed  app/.worktrees/bad", f"changed  {self.tree}: skills 3"])
+        self.assertRegex(lines[-1], r"^\d{4}-\d\d-\d\d \d\d:\d\d 1 changed, 0 current, 1 skipped, 1 failed$")
+        self.assertEqual(json.loads(self.mark.read_text()), {"ok": 1})
+        self.write(self.atlas / "atlas/scripts/sync-agents.py", "")
+        self.assertEqual(len(self.hourly("run").splitlines()), 1)
+        self.assertGreater(json.loads(self.mark.read_text())["ok"], time.time() - 60)
+
+    def test_an_hourly_run_that_breaks_says_so_without_the_details(self):
+        self.write(self.bin / "git", "#!/bin/sh\ncase \"$*\" in *symbolic-ref*) echo main ;; *worktree*) printf '\\377' ;; *) echo x ;; esac\n", 0o755)
+        self.assertRegex(self.hourly("run", code=1, cwd="/"), r"^\S+ \S+ failed: UnicodeDecodeError\n$")
+        shutil.rmtree(self.atlas / "atlas")
+        self.assertIn("has no atlas/scripts/sync-agents.py", self.hourly("run", code=1, cwd="/"))
+
+    def test_an_hourly_run_does_not_spread_unmerged_work(self):
+        self.age()
+        self.git(self.clone, "checkout", "-q", "-b", "draft")
+        self.assertIn("is not on main", self.hourly("run", code=1, cwd="/"))
+        self.assertEqual(self.syncs(), [])
+
+    def test_an_hourly_run_that_hangs_ends_itself(self):
+        kit = self.clone / KIT
+        self.write(kit, kit.read_text().replace("LIMIT = 600", "LIMIT = 2"), 0o755)
+        self.write(self.atlas / "atlas/scripts/sync-agents.py", "import time\ntime.sleep(8)\n")
+        self.age()
+        start = time.time()
+        self.assertIn("failed: stopped after", self.hourly("run", code=1, cwd="/"))
+        self.assertLess(time.time() - start, 6)
+
+    def test_an_hourly_run_keeps_the_log_small(self):
+        self.launchctl()
+        self.write(self.atlas / "atlas/scripts/sync-agents.py", "")
+        self.write(self.log, "an old line\n" * 5000)  # 60 KB is fine
+        self.hourly("run")
+        self.assertEqual(self.log.stat().st_size, 60000)
+        self.write(self.log, "an old line\n" * 10000)
+        inode = self.log.stat().st_ino
+        self.hourly("run")
+        self.assertEqual(self.log.stat().st_ino, inode)  # launchd has it open
+        self.assertLess(self.log.stat().st_size, 60000)
+        self.assertEqual(set(self.log.read_text().splitlines()), {"an old line"})
+
+    def test_a_new_session_hears_of_a_day_without_success_and_once_a_day(self):
+        self.launchctl()
+        self.hourly("on")
+        def hears(sid, event="UserPromptSubmit"):
+            out = self.run_kit("hook", str(self.atlas), stdin=json.dumps(
+                {"hook_event_name": event, "session_id": sid, "cwd": str(self.tree), "prompt": "go"})).stdout
+            return json.loads(out)["systemMessage"] if out else ""
+        def pass_hours(hours):
+            self.write(self.mark, json.dumps({k: v - hours * 3600 for k, v in json.loads(self.mark.read_text()).items()}))
+        pass_hours(23)
+        self.assertEqual(hears("a"), "")
+        pass_hours(2)
+        self.assertEqual(hears("b"), "")  # perhaps it slept until now, and the job is about to run
+        pass_hours(3)
+        self.assertEqual(hears("b"), "")  # not new
+        self.assertEqual(hears("c", "Stop"), "")
+        self.assertIn(str(self.log), hears("d"))
+        self.assertEqual(hears("e"), "")
+        pass_hours(25)
+        self.assertIn("no hourly run", hears("f"))
+        self.write(self.atlas / "atlas/scripts/sync-agents.py", "")
+        self.hourly("run")
+        self.assertEqual(hears("g"), "")
+        self.hourly("off")
+        self.assertEqual(hears("h"), "")
 
     # ---------- opting in ----------
 

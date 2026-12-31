@@ -14,7 +14,8 @@ Atlas loads skills from `<atlas-main>/personal/skills/` unless `ATLAS_PERSONAL_D
 - `skills/speckle-discourse-admin/` — read, reply, and administer speckle.community through the MCP server named `speckle-discourse`
 - `skills/send-speckle-mesh/` — publish one triangle mesh to a Speckle project as a bundle version
 - `skills/momus/scripts/review-engine.sh` — runner for `momus`, `ariadne`, `grug`, `lacon`, and `rag`
-- `kits/<name>/` — a specialised kit: a skill that brings its own tooling, linked like a skill. `kits/product-vignettes/` makes short clips from real Speckle UI and places them in a deck, Figma Slides by preference. `kits/agent-config-sync/` brings a running Claude session's worktree up to date after a merge here, at its next wake, once you turn it on, and syncs every idle worktree when you run its `worktrees` command. `kits/atlas-location/` checks at session start that all Speckle work sits inside the atlas folder; also off until you turn it on
+- `kits/<name>/` — a specialised kit: a skill that brings its own tooling, linked like a skill. `kits/product-vignettes/` makes short clips from real Speckle UI and places them in a deck, Figma Slides by preference. `kits/agent-config-sync/` brings a running Claude session's worktree up to date after a merge here, at its next wake, once you turn it on, and syncs every idle worktree when you run its `worktrees` command, or once an hour with `--hourly on`. `kits/atlas-location/` checks at session start that all Speckle work sits inside the atlas folder; also off until you turn it on
+- `lib/hourly_job.py` — loads an hourly LaunchAgent, for `install.sh` and kits
 - `agents/<name>.md` — Claude Code sub-agents, linked into `~/.claude/agents` (`code-review-reviewer`)
 - `AGENTS.md` — standing instructions for every harness
 

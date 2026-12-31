@@ -7,6 +7,8 @@ to atlas-personal, at the session's next wake and never in the middle of a turn.
   agent-config-sync hook <atlas>     what those hooks run (Stop and UserPromptSubmit)
   agent-config-sync worktrees <atlas> [--dry-run]
                                      sync every idle worktree now, with or without a session
+  agent-config-sync worktrees <atlas> --hourly on|off
+                                     let launchd do that once an hour ("run" is what it runs)
 
 <atlas> is the atlas main checkout, the directory install.sh takes.
 
@@ -18,6 +20,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -32,6 +35,11 @@ STATE = Path(os.environ.get("AGENT_CONFIG_SYNC_STATE") or "~/.local/state/agent-
 SETTINGS = Path("~/.claude/settings.json").expanduser()
 KIT = "kits/agent-config-sync/agent-config-sync"  # marks our hook entries
 EVENTS = ("UserPromptSubmit", "Stop")
+HOURLY = STATE / "hourly"  # there while the hourly run is on: when one last succeeded, and how long to keep quiet
+LABEL = "com.jonathonbroughton.agent-config-sync-worktrees"
+LOG = Path("~/Library/Logs/agent-config-sync-worktrees.log").expanduser()
+LIMIT = 600  # seconds for an hourly run
+DAY = 86400
 SIDE_TASKS = ("shell", "monitor")  # may run for days, such as a dev server, and never read a skill
 
 
@@ -193,7 +201,9 @@ def sync_idle(top, repo, atlas, dry):
     return ("changed", said.split(": ", 2)[-1]) if said else ("current", "")
 
 
-def worktrees(atlas, dry):
+def worktrees(atlas, dry=False, log=False):
+    """True when none failed. For the log it names only what changed or failed, and gives no reason for a
+    failure: that can be another tool's words, and those can hold anything."""
     if not (atlas / SYNC).is_file():
         sys.exit(f"agent-config-sync: {atlas} has no {SYNC}")
 
@@ -207,7 +217,9 @@ def worktrees(atlas, dry):
 
     def tell(top, result, why):
         total[result] += 1
-        if result != "current":
+        if log:
+            why = "" if result == "failed" else why
+        if result in ("changed", "failed") or result != "current" and not log:
             print(f"{result}  {str(top).removeprefix(f'{atlas}/')}" + (f": {why}" if why else ""), flush=True)
 
     jobs = []
@@ -225,8 +237,81 @@ def worktrees(atlas, dry):
         for done in pool.map(one, jobs):
             tell(*done)
     kinds = ("to sync", "skipped", "failed") if dry else ("changed", "current", "skipped", "failed")
-    print(", ".join(f"{total[kind]} {kind}" for kind in kinds) + (". Nothing was written." if dry else ""))
-    sys.exit(1 if total["failed"] else 0)
+    print((clock() if log else "") + ", ".join(f"{total[kind]} {kind}" for kind in kinds)
+          + (". Nothing was written." if dry else ""))
+    return not total["failed"]
+
+
+# ---------- the same, once an hour ----------
+
+def clock():
+    return time.strftime("%Y-%m-%d %H:%M ")
+
+
+def hourly_run(atlas):
+    """What launchd runs. What it prints is the log."""
+    def stop(*_):
+        print(f"{clock()}failed: stopped after {LIMIT // 60} minutes", flush=True)
+        os._exit(1)  # sys.exit would wait for the threads; launchd ends the processes they started
+
+    signal.signal(signal.SIGALRM, stop)
+    signal.alarm(LIMIT)
+    if LOG.exists() and LOG.stat().st_size > 100_000:  # in place: launchd has it open, to append
+        LOG.write_bytes(LOG.read_bytes()[-50_000:].partition(b"\n")[2])
+    try:
+        if not merged_head():
+            sys.exit(f"{CLONE} is not on main, and unmerged work is not spread")
+        worked = worktrees(atlas, log=True)
+    except (Exception, SystemExit) as e:  # an exit is in our own words
+        print(f"{clock()}failed: {e if isinstance(e, SystemExit) else type(e).__name__}")
+        worked = False
+    if worked and HOURLY.exists():
+        write_atomic(HOURLY, json.dumps({"ok": time.time()}))
+    return worked
+
+
+def hourly_switch(atlas, on):
+    sys.path.insert(0, str(CLONE / "lib"))
+    import hourly_job
+    if not on:
+        said = hourly_job.unload(LABEL)
+        HOURLY.unlink(missing_ok=True)
+        if said:
+            sys.exit(f"agent-config-sync: could not unload {LABEL}: {said}")
+        print(f"agent-config-sync: the hourly run is {'already ' if said is None else ''}off")
+        return
+    command = installed()
+    if not (atlas / SYNC).is_file():
+        sys.exit(f"agent-config-sync: {atlas} has no {SYNC}")
+    # lsof is in /usr/sbin. Sessions sync with the ATLAS_PERSONAL_DIR of the shell, which launchd does not
+    # have; with another one the two would undo each other's work.
+    env = {"PATH": f"{hourly_job.PATH}:/usr/sbin", **{k: os.environ[k] for k in ("ATLAS_PERSONAL_DIR",) if k in os.environ}}
+    said = hourly_job.load(LABEL, [str(command), "worktrees", str(atlas), "--hourly", "run"], EnvironmentVariables=env,
+                           StandardOutPath=str(LOG), ProcessType="Background", LowPriorityIO=True, Nice=10)
+    if said:
+        sys.exit(f"agent-config-sync: could not load {hourly_job.plist_path(LABEL)}: {said}")
+    if not HOURLY.exists():
+        write_atomic(HOURLY, json.dumps({"ok": time.time()}))
+    print(f"agent-config-sync: {'already ' if said is None else ''}on, once an hour. Log: {LOG}")
+    if not SETTINGS.is_file() or KIT not in SETTINGS.read_text():
+        print("agent-config-sync: the hooks are off, so no session will say when it stops working")
+
+
+def hourly_trouble():
+    """One line when no hourly run has succeeded for a day, then once a day. The first two hours it keeps quiet:
+    a Mac that slept for days runs the job soon after it wakes."""
+    try:
+        st = json.loads(HOURLY.read_text())
+    except (OSError, ValueError):
+        return ""
+    now = time.time()
+    if now < max(st["ok"] + DAY, st.get("quiet", 0)):
+        return ""
+    write_atomic(HOURLY, json.dumps({**st, "quiet": now + (DAY if "quiet" in st else 2 * 3600)}))
+    if "quiet" not in st:
+        return ""
+    return (f"agent-config-sync: no hourly run has succeeded since {time.strftime('%A %H:%M', time.localtime(st['ok']))}, "
+            f"so worktrees may hold old agent config. Tell the person. Log: {LOG}")
 
 
 # ---------- the hooks ----------
@@ -287,8 +372,12 @@ def hook(atlas):
         # First sight of this session, which may be mid-turn. The worktree's own copies are of unknown age.
         st = {"sha": merged_head(), "synced": False, "idle": False}
         for old in STATE.glob("*.json"):
-            if time.time() - old.stat().st_mtime > 30 * 86400:
+            if time.time() - old.stat().st_mtime > 30 * DAY:
                 old.unlink()
+        trouble = hourly_trouble() if event == "UserPromptSubmit" else ""
+        if trouble:
+            print(json.dumps({"systemMessage": trouble,
+                              "hookSpecificOutput": {"hookEventName": event, "additionalContext": trouble}}))
 
     def save(**new):
         st.update(new)
@@ -318,12 +407,18 @@ def hook(atlas):
 
 # ---------- opting in ----------
 
-def switch(atlas):
-    """Hooks in for this atlas checkout; None takes them out."""
+def installed():
+    """This command in the clone, never one in a worktree, which goes away."""
     clone = main_checkout(HERE.parent)
     command = clone / HERE.relative_to(CLONE) if clone else HERE
-    if atlas and not os.access(command, os.X_OK):
+    if not os.access(command, os.X_OK):
         sys.exit(f"agent-config-sync: {command} is not there to run; merge this kit and pull the clone first")
+    return command
+
+
+def switch(atlas):
+    """Hooks in for this atlas checkout; None takes them out."""
+    command = installed() if atlas else HERE
     if atlas and not (atlas / SYNC).is_file():
         sys.exit(f"agent-config-sync: {atlas} has no {SYNC}")
     if not SETTINGS.is_file():
@@ -361,8 +456,12 @@ def main(argv):
         switch(None)
     elif len(argv) == 2 and argv[0] in ("enable", "hook"):
         {"enable": switch, "hook": hook}[argv[0]](Path(argv[1]).resolve())
-    elif len(argv) in (2, 3) and argv[0] == "worktrees" and argv[2:] in ([], ["--dry-run"]):
-        worktrees(Path(argv[1]).resolve(), dry=len(argv) == 3)
+    elif len(argv) > 1 and argv[0] == "worktrees" and argv[2:] in ([], ["--dry-run"]):
+        sys.exit(0 if worktrees(Path(argv[1]).resolve(), dry=len(argv) == 3) else 1)
+    elif len(argv) > 1 and argv[0] == "worktrees" and argv[2:] == ["--hourly", "run"]:
+        sys.exit(0 if hourly_run(Path(argv[1]).resolve()) else 1)
+    elif len(argv) > 1 and argv[0] == "worktrees" and argv[2:] in (["--hourly", "on"], ["--hourly", "off"]):
+        hourly_switch(Path(argv[1]).resolve(), argv[3] == "on")
     else:
         sys.exit(__doc__)
 
