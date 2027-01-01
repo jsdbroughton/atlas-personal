@@ -53,6 +53,8 @@ REPORT = {
     "PRIVATE_SERVER_URL": "api",
     "WORKFLOWS_HARNESS_SERVER_URL": "api",
 }
+SANDBOX = "WORKFLOWS_HARNESS_ENABLED"
+NAMESPACE = "JOB_SYSTEM_NAMESPACE"
 
 
 def die(msg):
@@ -570,7 +572,7 @@ def preflight(s, co, force):
         )
 
 
-def attach(s, co, host):
+def attach(s, co, host, new=False):
     server = co.root / "packages/server/mise.local.toml"
     fe = co.root / "packages/frontend-3/mise.local.toml"
     if not host:
@@ -608,6 +610,22 @@ def attach(s, co, host):
     for key, kind in REPORT.items():
         if key in old:
             values[key] = re.sub(r":\d+(?=/|$)", f":{s[kind]}", old[key])
+    # A fork's database names the chat sandboxes of its source, in the cluster namespace both
+    # use, and its server deletes those its own copy shows idle for a day. Off until a person
+    # turns it on in this block, and their own line counts again on a stack without the rule.
+    # A new fork can take a dropped one's ports, so the block may hold that one's choice.
+    written = block_env(server)
+    same = written.get("POSTGRES_URL") == values["POSTGRES_URL"] and not new
+    if SANDBOX in written and same:
+        values.update({k: written[k] for k in (SANDBOX, NAMESPACE) if k in written})
+    elif s.get("sandbox") == "off":
+        values[SANDBOX] = "false"
+    elif SANDBOX in written:
+        own = re.search(
+            rf'(?m)^# devstack replaced: {SANDBOX}\s*=\s*"([^"]*)"', server.read_text()
+        )
+        if own:
+            values[SANDBOX] = own[1]
     write_env(server, values)
     # mise.local beats mise.test, so test mode needs its own override or it inherits the dev URLs.
     write_env(
@@ -817,11 +835,17 @@ def cmd_fork(a):
         era=co.era,
         project=f"dev-{co.era}-{a.name}",
         owner=str(co.root),
+        sandbox="off",
     )
     save_state(state)
     s = stack(a.name)
     clone(src, s, blobs=not a.no_blobs)
-    attach(s, co, a.host)
+    attach(s, co, a.host, new=True)
+    print(
+        f'The chat sandbox is off on this copy. To use it, set {SANDBOX} to "true" and add\n'
+        f"a {NAMESPACE} of its own, both inside the devstack block of\n"
+        "packages/server/mise.local.toml. Using another stack here turns it off again."
+    )
 
 
 def cmd_seed(a):

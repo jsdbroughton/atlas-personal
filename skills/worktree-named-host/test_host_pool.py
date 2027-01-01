@@ -222,5 +222,113 @@ class HostLabelTest(unittest.TestCase):
         self.assertEqual(env["DEVSTACK_HOST_LABEL"], "label of eng-12550-units")
 
 
+class ForkSandboxTest(unittest.TestCase):
+    """A fork's database names the source's chat sandboxes, and the cluster is shared."""
+
+    KEY = "WORKFLOWS_HARNESS_ENABLED"
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.d = load_devstack(self.tmp)
+        self.root = self.tmp / "ENG-1"
+        self.env = self.root / "packages/server/mise.local.toml"
+        for package in ("server", "frontend-3"):
+            (self.root / "packages" / package).mkdir(parents=True)
+        self.env.write_text(f'[env]\n{self.KEY} = "true"\n')
+        self.co = SimpleNamespace(root=self.root, main=self.tmp / "main", era="next")
+
+    def call(self, command, **args):
+        out = io.StringIO()
+        with (
+            mock.patch.object(self.d, "Checkout", lambda: self.co),
+            mock.patch.object(self.d, "running", lambda s: True),
+            mock.patch.object(self.d, "listening", lambda port: False),
+            mock.patch.object(self.d, "applied", lambda s: set()),
+            mock.patch.object(self.d, "local_migrations", lambda root: set()),
+            mock.patch.object(self.d, "preflight"),
+            mock.patch.object(self.d, "clone"),
+            mock.patch.object(self.d, "cors"),
+            mock.patch.object(self.d, "load_config", dict),
+            contextlib.redirect_stdout(out),
+        ):
+            command(SimpleNamespace(host="eng1", **args))
+        return out.getvalue()
+
+    def fork(self, name="copy"):
+        return self.call(self.d.cmd_fork, name=name, source=None, no_blobs=True)
+
+    def use(self, stack):
+        return self.call(self.d.cmd_use, stack=stack, force=False)
+
+    def sandbox(self):
+        return self.d.read_env(self.env).get(self.KEY)
+
+    def test_a_fork_starts_with_the_chat_sandbox_off_and_says_so(self):
+        printed = self.fork()
+        self.assertEqual(self.sandbox(), "false")
+        self.assertIn(self.KEY, printed)
+
+    def test_using_the_fork_again_keeps_it_off(self):
+        self.fork()
+        self.use("copy")
+        self.assertEqual(self.sandbox(), "false")
+
+    def turn_on(self, namespace):
+        text = self.env.read_text()
+        self.assertIn(f'{self.KEY} = "false"\n', text)
+        self.env.write_text(
+            text.replace(
+                f'{self.KEY} = "false"\n',
+                f'{self.KEY} = "true"\nJOB_SYSTEM_NAMESPACE = "{namespace}"\n',
+            )
+        )
+
+    def test_a_person_who_turned_it_on_keeps_it_on_in_their_own_namespace(self):
+        self.fork()
+        self.turn_on("conversion-copy")
+        self.use("copy")
+        self.assertEqual(self.sandbox(), "true")
+        env = self.d.read_env(self.env)
+        self.assertEqual(env.get("JOB_SYSTEM_NAMESPACE"), "conversion-copy")
+
+    def test_a_new_fork_in_a_freed_slot_starts_off(self):
+        self.fork()
+        self.turn_on("conversion-copy")
+        before = self.d.read_env(self.env)["POSTGRES_URL"]
+        self.d.save_state({})
+        self.fork("second")
+        env = self.d.read_env(self.env)
+        self.assertEqual(env["POSTGRES_URL"], before)
+        self.assertEqual(self.sandbox(), "false")
+        self.assertNotIn("JOB_SYSTEM_NAMESPACE", env)
+
+    def test_going_back_to_the_base_brings_the_persons_own_setting_back(self):
+        self.fork()
+        self.use("next")
+        self.assertEqual(self.sandbox(), "true")
+        self.use("next")
+        self.assertEqual(self.sandbox(), "true")
+
+    def test_returning_to_the_fork_finds_it_off_again(self):
+        self.fork()
+        self.use("next")
+        self.use("copy")
+        self.assertEqual(self.sandbox(), "false")
+
+    def test_a_fork_made_before_this_rule_is_left_alone(self):
+        self.fork()
+        state = self.d.load_state()
+        del state["copy"]["sandbox"]
+        self.d.save_state(state)
+        self.use("next")
+        self.use("copy")
+        self.assertEqual(self.sandbox(), "true")
+
+    def test_using_a_stack_leaves_the_setting_alone(self):
+        self.use("next")
+        self.assertEqual(self.sandbox(), "true")
+
+
 if __name__ == "__main__":
     unittest.main()
