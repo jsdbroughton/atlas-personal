@@ -124,6 +124,12 @@ picks **FE-only → remote API** vs **full local stack**.
    workflow-runner port, and server tests (the tracked test multi-region
    config names `speckle2_test` on `5432` for both eras).
 
+   A new fork starts with the chat sandbox off (`WORKFLOWS_HARNESS_ENABLED`):
+   its database copies the source's chats, and its server would delete their
+   sandboxes from the shared cluster. To use the sandbox on a fork, turn it on
+   and add a `JOB_SYSTEM_NAMESPACE` of its own, both inside the devstack block of
+   `packages/server/mise.local.toml`. Using another stack turns it off again.
+
    Then `mise run dev:server` and `mise run dev:frontend-3`.
 
    **Signed in from the start.** `devstack use` and `fork` also run
