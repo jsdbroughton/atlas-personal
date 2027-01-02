@@ -19,6 +19,30 @@ colors them, once every required check and approval is in:
 
 Anyone else's pull request: ask me first.
 
+## Raising a feature to main
+
+Build a feature locally or on a feature branch until a slice is worth a
+review. Not every step is a pull request into `main`. When a slice goes
+to `main`:
+
+- **Gate first.** The first pull request of a new feature adds its gate
+  and nothing a user can reach. Prefer a workspace grant to a new
+  deployment flag. The gate is enforced on the server for every write,
+  run and chat tool of the feature. A hidden menu entry is not a gate.
+  Later slices land behind it.
+- **Shared paths alone.** A change to code that other features run
+  through (a directive, a policy, a queue, a shared type) is its own pull
+  request. Its body says what changes for the other callers, and what it
+  costs them with the feature off.
+- **Slices.** Aim for 1,000 to 2,000 changed lines a pull request, not
+  counting generated files. One pull request per step is too small to
+  review as a design, and a whole feature in one is too large to review
+  at all. A larger one says why in its body.
+- **Heads-up.** Before a run of more than a few pull requests into a repo
+  whose health someone else answers for, or any run while the team is
+  away, draft a short heads-up for Jonathon to send: what is coming, how
+  it is gated, and what shared paths it touches.
+
 ## Attribution
 
 Never add an agent attribution to commits or pull requests. No `Co-Authored-By`
