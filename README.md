@@ -9,7 +9,7 @@ Atlas loads skills from `<atlas-main>/personal/skills/` unless `ATLAS_PERSONAL_D
 - `skills/<name>/` — every repo (`momus`, `ariadne`, `grug`, `lacon`, `clone-project-files`, `worktree-named-host`)
 - `skills/<repo>/<name>/` — that repo only (`speckle-server-internal/speckle-automate-api`)
 - `skills/train-mode/` — a working mode for a poor connection. Say `train mode` before signal goes, `train-mode resume` after a drop, `train-mode send` to send what is queued, `train-mode off` to send it and finish. Trip notes live in `~/.local/state/train-mode/`
-- `skills/merge-on-green/` — an autopilot mode for merging your own pull requests by approver color. Off by default: no pull request is merged without your say-so, green included. Say `merge on green` to turn it on for the session and `merge-on-green off` to end it
+- `skills/merge-on-green/` — an autopilot mode for merging your own pull requests by approver color. Off by default: no pull request is merged without your say-so, green included. Type `/merge-on-green` to turn it on for the session and say `merge-on-green off` to end it. Only the typed command starts it: the skill is marked `disable-model-invocation`
 - `skills/descope-connectors/` — switches off unused claude.ai connectors and plugins for the atlas checkout and its worktrees; `connectors-off.txt` and `plugins-off.txt` are the lists
 - `skills/rhino/` — model in Rhino 9 or Grasshopper through the MCP server named `rhino`
 - `skills/speckle-discourse-admin/` — read, reply, and administer speckle.community through the MCP server named `speckle-discourse`

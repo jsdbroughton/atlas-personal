@@ -12,8 +12,9 @@ that it is ready, and wait.
 
 The `merge-on-green` skill is the one autopilot: it merges my pull requests by
 approver color without a go for each. It is on only after I summon it in the
-session, by typing `/merge-on-green` or saying "merge on green". Never start
-it yourself, and a green pull request does not start it.
+session by typing `/merge-on-green`. Never start it yourself: a green pull
+request does not start it, and neither does my saying "merge on green". Ask
+me to type the command.
 
 Anyone else's pull request: ask me first.
 
