@@ -15,8 +15,6 @@ approver color without a go for each. It is on only after I summon it in the
 session, by typing `/merge-on-green` or saying "merge on green". Never start
 it yourself, and a green pull request does not start it.
 
-The atlas-personal section below keeps its own merge step for that repo.
-
 Anyone else's pull request: ask me first.
 
 ## Raising a feature to main
@@ -119,7 +117,7 @@ so this only matters for a script talking to CDP directly.
 
 ## atlas-personal
 
-Edits to skills and scripts in the atlas-personal checkout reach `origin/main` as one squash commit from a pull request, before the hand-back. Use the same path when the session is doing the work on its own and nobody else will review.
+Edits to skills and scripts in the atlas-personal checkout reach `origin/main` as one squash commit from a pull request. The session opens the pull request before the hand-back, and merges it only when I say so, as Merging pull requests has it. Use the same path when the session is doing the work on its own and nobody else will review.
 
 1. Branch from current `origin/main`.
 2. Commit on that branch. Instruction text the change depends on goes in the same commit.
@@ -129,8 +127,9 @@ Edits to skills and scripts in the atlas-personal checkout reach `origin/main` a
    - `NOT JUDGED`: do not push. Clear the reason it prints and run again, or ask Jonathon.
    - Commits added after a run need another run. Work in a separate worktree with the clone on `main`, and the installed `rag` is then the merged version, not the branch's own.
 4. Push the branch and open a pull request into `main`. End its body with the `RAG:` line for the last commit.
-5. Squash-merge it (`gh pr merge --squash --subject … --body …`) in the same session. This repo asks for no other review.
-6. Check out `main` and pull, so the local checkout matches `origin/main`.
+5. Hand back with the pull request open: give its link and the `RAG:` line, and wait. This repo asks for no other review, and no approver colors it, so `merge-on-green` does not cover it.
+6. When I say to merge it, squash-merge it (`gh pr merge --squash --subject … --body …`).
+7. Check out `main` and pull, so the local checkout matches `origin/main`.
 
 `main` shows that squash commit and nothing from the branch. Pass the squash subject and body yourself so the message stays free of agent attribution. `main` accepts a pull request only, and squash is the only merge method.
 
